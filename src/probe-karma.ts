@@ -103,6 +103,22 @@ export function extraKarmaObservations(
 }
 
 /** Poll the page text until the karma text shows up, or the timeout passes; returns the last text. */
+/**
+ * The account's creation instant, as an ISO string, or null when it cannot be established.
+ *
+ * `cakeDay` is preferred over `joined`: it is the day-precise value when the profile page supplies
+ * it, and `joined` is the about.json path's `created_utc` already rendered to ISO (parseAboutJson),
+ * which Date.parse round-trips. An unparseable string — a layout that put something other than a
+ * date after "Cake day" — returns null, never an `Invalid Date`: recordObservation stores this
+ * value, and a status page must not show an account age no run actually produced.
+ */
+export function accountCreatedISO(facts: Pick<KarmaFacts, 'cakeDay' | 'joined'>): string | null {
+  const raw = facts.cakeDay ?? facts.joined;
+  if (!raw) return null;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
+}
+
 export async function waitForKarmaText(
   read: () => Promise<string>,
   opts: { timeoutMs?: number; intervalMs?: number; sleep?: (ms: number) => Promise<void> } = {}
@@ -239,15 +255,12 @@ export async function probeKarma(endpoint?: string): Promise<number> {
       return 1;
     }
 
-    if (facts.cakeDay || facts.joined) {
-      const raw = facts.cakeDay ?? facts.joined!;
-      const parsed = Date.parse(raw);
-      if (Number.isFinite(parsed)) {
-        await recordObservation({
-          account: me.username, kind: 'account-created', vector: 'signed-in',
-          value: new Date(parsed).toISOString(), note: `parsed from "${raw}"`
-        });
-      }
+    const createdISO = accountCreatedISO(facts);
+    if (createdISO) {
+      await recordObservation({
+        account: me.username, kind: 'account-created', vector: 'signed-in',
+        value: createdISO, note: `parsed from "${facts.cakeDay ?? facts.joined}"`
+      });
     }
     return 0;
   } finally {
