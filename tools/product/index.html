@@ -4521,7 +4521,7 @@ function accountEditor(a){
         const r=await fetch('/api/account/persona',{method:'POST',headers:{'content-type':'application/json'},
           body:JSON.stringify({handle:a.handle,enabled:!pNow.enabled})}).then(x=>x.json());
         if(!r.ok){held.fail(r.error);return}
-        await loadPersonas();EDITING=a.handle;accounts();held.done('Done');
+        await loadPersonas();EDITING=a.handle;(R[CUR]||accounts)();held.done('Done');
       }catch(e){held.fail(String(e&&e.message||e))}finally{held.done()}
     };
     pBar.append(pToggle);
@@ -4568,7 +4568,7 @@ function accountEditor(a){
 
   const cancel=el('button','mini');
   cancel.textContent='Cancel';
-  cancel.onclick=()=>{EDITING=null;accounts()};
+  cancel.onclick=()=>{EDITING=null;(R[CUR]||accounts)()};
 
   /**
    * Removing the account.
@@ -4620,7 +4620,7 @@ function accountEditor(a){
       anyway.onclick=()=>removeReq(true);
       const keep=el('button','mini');
       keep.textContent='Keep it';
-      keep.onclick=()=>{EDITING=null;accounts()};
+      keep.onclick=()=>{EDITING=null;(R[CUR]||accounts)()};
       rbar.append(anyway,keep);
       return;
     }
@@ -4666,7 +4666,7 @@ function accountEditor(a){
       anyway.onclick=()=>delReq(true);
       const keep=el('button','mini');
       keep.textContent='Keep it';
-      keep.onclick=()=>{EDITING=null;accounts()};
+      keep.onclick=()=>{EDITING=null;(R[CUR]||accounts)()};
       rbar.append(anyway,keep);
       return;
     }
@@ -7249,6 +7249,15 @@ function summary(){
 let HUDVIEW='list';
 function hudButtons(a,multi,acting){
   const w=el('div','hud-acts'); w.style.cssText='display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.5rem;align-items:center';
+  /* EDIT: subreddits, ceiling, quiet hours and role are saved per account through the same
+     accountEditor + /api/account/update the Accounts screen uses; the HUD had no way to reach it. */
+  if(a.configured){
+    const ed=el('button','mini',EDITING===a.handle?'Close':'Edit');
+    ed.title='subreddits, daily ceiling, quiet hours';
+    ed.setAttribute('aria-label',`Edit ${a.handle}`);
+    ed.onclick=()=>{EDITING=EDITING===a.handle?null:a.handle;hud()};
+    w.append(ed);
+  }
   /* OPEN — the one control that puts a browser in front of the user. Same endpoint the Accounts
      card uses (4079); no background flag, so launchChrome opens it foreground and visible
      (server.mjs:2380) rather than minimised the way the loop opens it. This is "use it as it is":
@@ -7344,7 +7353,8 @@ function hud(){
   const meta=a=>
     `${a.dailyCeiling!=null?esc('ceiling '+a.dailyCeiling+'/day'):'no limit set'} · `+
     `quiet ${a.quietHours?esc(a.quietHours[0]+':00–'+a.quietHours[1]+':00'):'not set'} · `+
-    `${esc(zoneRead(a.location))}`;
+    `${esc(zoneRead(a.location))} · `+
+    `${Array.isArray(a.subreddits)&&a.subreddits.length?esc(a.subreddits.map(x=>'r/'+x).join(', ')):'no subreddits set'}`;
   const score=a=>{const s=el('div','score');if(a.karma==null)s.style.color='var(--ink-3)';s.textContent=a.karma==null?'—':String(a.karma);return s};
 
   if(HUDVIEW==='thumbs'){
@@ -7357,6 +7367,7 @@ function hud(){
       c.append(sr);
       c.append(el('p','jw',meta(a)));
       c.append(hudButtons(a,multi,acting));
+      if(a.configured&&EDITING===a.handle)c.append(accountEditor(a));
       g.append(c);
     });
     r.append(g);
@@ -7370,6 +7381,7 @@ function hud(){
       b.append(el('div','jmeta',stageTag(a)+`<span class="sr">${esc(a.handle)}</span>`+(a.role?` <span class="tag">${esc(a.role)}</span>`:'')));
       b.append(el('p','jw',meta(a)));
       b.append(hudButtons(a,multi,acting));
+      if(a.configured&&EDITING===a.handle)b.append(accountEditor(a));
       row.append(b);
       const jr=el('div','jr'); jr.append(score(a));
       row.append(jr);
