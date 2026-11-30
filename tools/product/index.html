@@ -7247,15 +7247,103 @@ function summary(){
  * /api/auto/start the loop card does (6138), and Review sets the app-wide lens
  * ACCT_FILTER (1943) then go('review'), which narrows Review's queue to it. */
 let HUDVIEW='list';
+/* =========================== PER-ACCOUNT SETTINGS ===========================
+   The HUD's own settings panel for one account: its subreddits as a menu (chips you remove,
+   a box you add to), its daily ceiling and quiet hours. Saves through /api/account/update,
+   sending only these fields. "Voice & advanced" swaps in the full accountEditor. */
+let EDITFULL=false;
+const SUB_RE=/^[A-Za-z0-9_]{2,21}$/;
+function acctPanel(a){ return EDITFULL?accountEditor(a):accountSettings(a); }
+function accountSettings(a){
+  const box=el('div','acct-set');
+  box.style.cssText='margin-top:.7rem;border:1px solid var(--edge-2);border-radius:12px;padding:.8rem .9rem;background:var(--glass-2)';
+  const head=el('div');head.style.cssText='display:flex;justify-content:space-between;align-items:center;margin-bottom:.6rem';
+  head.append(el('div','',`<b>Settings</b> <span class="tiny">${esc(a.handle)}</span>`));
+  box.append(head);
+  const label=t=>{const d=el('div','tiny',esc(t));d.style.margin='.2rem 0 .35rem';return d};
+  const inputCss='font:inherit;font-size:.84rem;padding:.4rem .55rem;border-radius:8px;border:1px solid var(--edge-2);background:var(--glass);color:var(--ink)';
+
+  /* Subreddits — the menu */
+  let subs=[...(a.subreddits||[])];
+  box.append(label('Subreddits this account works in'));
+  const chips=el('div');chips.style.cssText='display:flex;flex-wrap:wrap;gap:.35rem;margin-bottom:.45rem';
+  const paint=()=>{
+    chips.textContent='';
+    if(!subs.length){const n=el('span','tiny','none yet — the shared list is used until you add one');n.style.opacity='.75';chips.append(n);return}
+    subs.forEach((x,i)=>{
+      const c=el('span','tag');c.style.cssText='display:inline-flex;align-items:center;gap:.3rem;padding:.2rem .5rem';
+      c.append(document.createTextNode('r/'+x));
+      const rm=el('button','mini','×');rm.style.cssText='padding:0 .35rem;line-height:1.2';
+      rm.setAttribute('aria-label',`Remove r/${x} from ${a.handle}`);
+      rm.onclick=()=>{subs.splice(i,1);paint()};
+      c.append(rm);chips.append(c);
+    });
+  };
+  paint();box.append(chips);
+  const addRow=el('div');addRow.style.cssText='display:flex;gap:.4rem;align-items:center';
+  const addIn=el('input');addIn.placeholder='add a subreddit, e.g. WordPress';addIn.style.cssText=inputCss+';flex:1';
+  addIn.setAttribute('aria-label',`Add a subreddit for ${a.handle}`);
+  const addBtn=el('button','mini','Add');
+  const err=el('div','tiny');err.style.cssText='color:var(--red,#f66);min-height:1em;margin-top:.3rem';
+  const add=()=>{
+    const v=addIn.value.trim().replace(/^\/?r\//i,'');
+    if(!v)return;
+    if(!SUB_RE.test(v)){err.textContent='A subreddit name is 2–21 letters, digits or underscores.';return}
+    if(subs.some(x=>x.toLowerCase()===v.toLowerCase())){err.textContent='r/'+v+' is already on the list.';return}
+    subs.push(v);addIn.value='';err.textContent='';paint();addIn.focus();
+  };
+  addBtn.onclick=add;addIn.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();add()}};
+  addIn.oninput=()=>{err.textContent=""};
+  addRow.append(addIn,addBtn);box.append(addRow,err);
+
+  /* Ceiling + quiet hours */
+  const grid=el('div');grid.style.cssText='display:flex;gap:1.2rem;flex-wrap:wrap;margin-top:.4rem';
+  const cw=el('div');cw.append(label('Replies per day (max)'));
+  const ceil=el('input');ceil.type='number';ceil.min='0';ceil.max='50';ceil.value=a.dailyCeiling==null?'':String(a.dailyCeiling);
+  ceil.style.cssText=inputCss+';width:5.5rem';ceil.setAttribute('aria-label',`Daily ceiling for ${a.handle}`);
+  cw.append(ceil);
+  const hourSel=(v,lbl)=>{const sl=el('select');sl.style.cssText=inputCss;sl.setAttribute('aria-label',lbl);
+    for(let h=0;h<24;h++){const o=el('option','',String(h).padStart(2,'0')+':00');o.value=String(h);if(h===v)o.selected=true;sl.append(o)}return sl};
+  const q=a.quietHours||[0,7];
+  const qw=el('div');qw.append(label('Quiet hours (no activity)'));
+  const qr=el('div');qr.style.cssText='display:flex;gap:.4rem;align-items:center';
+  const qFrom=hourSel(q[0],`Quiet from for ${a.handle}`), qTo=hourSel(q[1],`Quiet until for ${a.handle}`);
+  qr.append(qFrom,el('span','tiny','to'),qTo);qw.append(qr);
+  grid.append(cw,qw);box.append(grid);
+
+  /* Actions */
+  const bar=el('div');bar.style.cssText='display:flex;gap:.5rem;align-items:center;margin-top:.8rem;flex-wrap:wrap';
+  const save=el('button','mini on','Save');
+  const cancel=el('button','mini','Cancel');
+  const adv=el('button','mini','Voice & advanced…');adv.style.marginLeft='auto';
+  cancel.onclick=()=>{EDITING=null;hud()};
+  adv.onclick=()=>{EDITFULL=true;hud()};
+  save.onclick=async()=>{
+    if(addIn.value.trim()){add();if(err.textContent)return}
+    const c=ceil.value===''?undefined:Number(ceil.value);
+    if(c!==undefined&&(!Number.isInteger(c)||c<0||c>50)){err.textContent='Replies per day is a whole number from 0 to 50.';return}
+    const body={handle:a.handle,subreddits:subs,quietHours:[Number(qFrom.value),Number(qTo.value)]};
+    if(c!==undefined)body.dailyCeiling=c;
+    save.disabled=true;save.textContent='saving…';
+    try{
+      const r=await fetch('/api/account/update',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}).then(x=>x.json());
+      if(!r.ok){err.textContent=r.error||'could not save';save.disabled=false;save.textContent='Save';return}
+      EDITING=null;toast('Saved '+a.handle);await load();
+    }catch(e){err.textContent=String(e&&e.message||e);save.disabled=false;save.textContent='Save'}
+  };
+  bar.append(save,cancel,adv);box.append(bar);
+  return box;
+}
+
 function hudButtons(a,multi,acting){
   const w=el('div','hud-acts'); w.style.cssText='display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.5rem;align-items:center';
   /* EDIT: subreddits, ceiling, quiet hours and role are saved per account through the same
      accountEditor + /api/account/update the Accounts screen uses; the HUD had no way to reach it. */
   if(a.configured){
-    const ed=el('button','mini',EDITING===a.handle?'Close':'Edit');
-    ed.title='subreddits, daily ceiling, quiet hours';
-    ed.setAttribute('aria-label',`Edit ${a.handle}`);
-    ed.onclick=()=>{EDITING=EDITING===a.handle?null:a.handle;hud()};
+    const ed=el('button','mini'+(EDITING===a.handle?' on':''),EDITING===a.handle?'Close settings':'Settings');
+    ed.title="this account's subreddits, daily ceiling, quiet hours";
+    ed.setAttribute('aria-label',`Settings for ${a.handle}`);
+    ed.onclick=()=>{EDITING=EDITING===a.handle?null:a.handle;EDITFULL=false;hud()};
     w.append(ed);
   }
   /* OPEN — the one control that puts a browser in front of the user. Same endpoint the Accounts
@@ -7367,7 +7455,7 @@ function hud(){
       c.append(sr);
       c.append(el('p','jw',meta(a)));
       c.append(hudButtons(a,multi,acting));
-      if(a.configured&&EDITING===a.handle)c.append(accountEditor(a));
+      if(a.configured&&EDITING===a.handle)c.append(acctPanel(a));
       g.append(c);
     });
     r.append(g);
@@ -7381,7 +7469,7 @@ function hud(){
       b.append(el('div','jmeta',stageTag(a)+`<span class="sr">${esc(a.handle)}</span>`+(a.role?` <span class="tag">${esc(a.role)}</span>`:'')));
       b.append(el('p','jw',meta(a)));
       b.append(hudButtons(a,multi,acting));
-      if(a.configured&&EDITING===a.handle)b.append(accountEditor(a));
+      if(a.configured&&EDITING===a.handle)b.append(acctPanel(a));
       row.append(b);
       const jr=el('div','jr'); jr.append(score(a));
       row.append(jr);
