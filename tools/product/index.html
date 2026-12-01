@@ -1591,7 +1591,7 @@ body.compact .ph{padding-top:.55rem;padding-bottom:.55rem}
 <body>
 
 <div class="bar">
-  <span class="logo" aria-label="redbot">
+  <span class="logo" id="homeBtn" role="button" tabindex="0" aria-label="redbot — back to the accounts page" title="Back to accounts" style="cursor:pointer">
     <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
       <path d="M16 6V3.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".45"/>
       <circle cx="16" cy="2.4" r="1.7" fill="var(--ember)"/>
@@ -1651,11 +1651,12 @@ body.compact .ph{padding-top:.55rem;padding-bottom:.55rem}
        The log had nowhere to live before this: it appeared under whichever button you pressed and
        vanished the moment you changed screen, so a run you did not personally start (or started
        before a reload) was unreachable. -->
-  <nav class="steps" id="steps">
+  <nav class="steps" id="steps" style="display:none">
     <!-- Ordered as the work runs: what to do today, what was found, what is waiting on you, what
          came of it — and Accounts last, because who redbot posts as is set up once and then only
          revisited when karma is re-checked. -->
-    <button class="step" data-v="today" aria-current="page">Today <b id="nTod">0</b></button>
+    <button class="step" data-v="hud" aria-current="page">HUD</button>
+    <button class="step" data-v="today">Today <b id="nTod">0</b></button>
     <button class="step" data-v="discovery">Threads <span class="g" id="nDisc">0</span></button>
     <button class="step" data-v="review">Review <span class="g" id="nRev">0</span></button>
     <button class="step" data-v="outcomes">Results <span class="g" id="nOut">0</span></button>
@@ -1812,6 +1813,7 @@ body.compact .ph{padding-top:.55rem;padding-bottom:.55rem}
   <div class="split" id="split"></div>
 </div></section>
 
+<section id="v-hud" class="sheet" hidden></section>
 <section id="v-today" class="sheet" hidden></section>
 <section id="v-discovery" class="sheet" hidden></section>
 <section id="v-accounts" class="sheet" hidden></section>
@@ -1948,7 +1950,7 @@ const meter=(pct,tone,tag)=>{
   i.style.background=`var(--${tone})`;
   m.append(i); return m;
 };
-let S=null, CUR='today', SEL=null, OPS=null;
+let S=null, CUR='hud', SEL=null, OPS=null;
 /**
  * Personas (migration 0022) — who each account writes as, and which two write alike.
  *
@@ -4519,7 +4521,7 @@ function accountEditor(a){
         const r=await fetch('/api/account/persona',{method:'POST',headers:{'content-type':'application/json'},
           body:JSON.stringify({handle:a.handle,enabled:!pNow.enabled})}).then(x=>x.json());
         if(!r.ok){held.fail(r.error);return}
-        await loadPersonas();EDITING=a.handle;accounts();held.done('Done');
+        await loadPersonas();EDITING=a.handle;(R[CUR]||accounts)();held.done('Done');
       }catch(e){held.fail(String(e&&e.message||e))}finally{held.done()}
     };
     pBar.append(pToggle);
@@ -4566,7 +4568,7 @@ function accountEditor(a){
 
   const cancel=el('button','mini');
   cancel.textContent='Cancel';
-  cancel.onclick=()=>{EDITING=null;accounts()};
+  cancel.onclick=()=>{EDITING=null;(R[CUR]||accounts)()};
 
   /**
    * Removing the account.
@@ -4618,7 +4620,7 @@ function accountEditor(a){
       anyway.onclick=()=>removeReq(true);
       const keep=el('button','mini');
       keep.textContent='Keep it';
-      keep.onclick=()=>{EDITING=null;accounts()};
+      keep.onclick=()=>{EDITING=null;(R[CUR]||accounts)()};
       rbar.append(anyway,keep);
       return;
     }
@@ -4664,7 +4666,7 @@ function accountEditor(a){
       anyway.onclick=()=>delReq(true);
       const keep=el('button','mini');
       keep.textContent='Keep it';
-      keep.onclick=()=>{EDITING=null;accounts()};
+      keep.onclick=()=>{EDITING=null;(R[CUR]||accounts)()};
       rbar.append(anyway,keep);
       return;
     }
@@ -6749,6 +6751,13 @@ function setup(){
   });
   root.append(wiz);
 
+  /* ADVANCED — the install-and-plumbing cards collapse into one fold. redbot sets these up for
+     you (vault key, database, requirements, sync); a user manages redbot, not its plumbing, so
+     this opens only to check or fix something. The three cards below append into advBody instead
+     of root, and advBody is added to the panel (below) only when it actually holds something. */
+  const adv=foldCard('Advanced','installation & plumbing — redbot handles these; open only to check or fix',{open:false});
+  const advBody=adv.body;
+
   /* ---------------------------------------------------------------- checked before every run ----
    *
    * The shared requirement list — the same set `redbot doctor` reports. It stays BELOW the wizard
@@ -6806,7 +6815,7 @@ function setup(){
       nbody.append(row);
     }
     if(s.requirementsError)nbody.append(el('div','note warn','<b>Some checks could not run.</b> '+esc(s.requirementsError)));
-    root.append(need);
+    advBody.append(need);
   }
 
   /* ---------------------------------------------------------------- dashboard operations ----
@@ -7027,7 +7036,7 @@ function setup(){
     ob.append(el('div','tiny',
       'The dashboard’s own admin and signing secrets are NOT entered here and never leave the '+
       'server that owns them.'));
-    root.append(ops);
+    advBody.append(ops);
     /* Kicked off after the screen is built, never awaited by it. */
     setTimeout(()=>checkHealth(false),0);
   }
@@ -7036,7 +7045,7 @@ function setup(){
   const rest=foldCard('Set up elsewhere','part of running redbot, not of installing it');
   const rb=rest.body;
   rb.append(el('div','tiny','Reddit accounts are on <strong>Accounts</strong>. Where redbot looks is on <strong>Threads</strong>.'));
-  root.append(rest);
+  advBody.append(rest);
 
 
   /**
@@ -7055,7 +7064,7 @@ function setup(){
    * you reach for once.
    */
   const autoRunning=!!(PULSE_LAST&&PULSE_LAST.auto&&PULSE_LAST.auto.running);
-  const loopFold=foldCard('Run it on its own','collects, scores, writes and fact-checks — never publishes',{open:autoRunning});
+  const loopFold=foldCard('Run it on its own','collects, scores, writes and fact-checks — never publishes',{open:true});
   loopFold.body.append(autoLoopCard());
   root.append(loopFold);
 
@@ -7069,6 +7078,12 @@ function setup(){
   lgBtn.onclick=()=>{settings(false);go('logs')};
   lgRow.append(lgBtn);lgb.append(lgRow);
   root.append(lg);
+
+  /* REDUCE: what you manage comes first. The loop and its run log move above the install wizard,
+     and the plumbing collapses into the single Advanced fold (added only when it has content). */
+  root.insertBefore(loopFold, appear);
+  root.insertBefore(lg, appear);
+  if(advBody.children.length)root.append(adv);
 
   resetPanel();
 }
@@ -7225,7 +7240,246 @@ function summary(){
   }
 }
 
-const R={today,accounts,review,discovery,outcomes,logs,summary};
+/* =============================== ONE-PAGE HUD ===============================
+ * Every account on one screen — list rows or thumb cards, toggled — each with
+ * its live controls. No action is reimplemented here: Check karma calls the same
+ * runNow({key:'check-karma'}) the Today card does (5295), Run it POSTs the same
+ * /api/auto/start the loop card does (6138), and Review sets the app-wide lens
+ * ACCT_FILTER (1943) then go('review'), which narrows Review's queue to it. */
+let HUDVIEW='list';
+/* =========================== PER-ACCOUNT SETTINGS ===========================
+   The HUD's own settings panel for one account: its subreddits as a menu (chips you remove,
+   a box you add to), its daily ceiling and quiet hours. Saves through /api/account/update,
+   sending only these fields. "Voice & advanced" swaps in the full accountEditor. */
+let EDITFULL=false;
+const SUB_RE=/^[A-Za-z0-9_]{2,21}$/;
+function acctPanel(a){ return EDITFULL?accountEditor(a):accountSettings(a); }
+function accountSettings(a){
+  const box=el('div','acct-set');
+  box.style.cssText='margin-top:.7rem;border:1px solid var(--edge-2);border-radius:12px;padding:.8rem .9rem;background:var(--glass-2)';
+  const head=el('div');head.style.cssText='display:flex;justify-content:space-between;align-items:center;margin-bottom:.6rem';
+  head.append(el('div','',`<b>Settings</b> <span class="tiny">${esc(a.handle)}</span>`));
+  box.append(head);
+  const label=t=>{const d=el('div','tiny',esc(t));d.style.margin='.2rem 0 .35rem';return d};
+  const inputCss='font:inherit;font-size:.84rem;padding:.4rem .55rem;border-radius:8px;border:1px solid var(--edge-2);background:var(--glass);color:var(--ink)';
+
+  /* Subreddits — the menu */
+  let subs=[...(a.subreddits||[])];
+  box.append(label('Subreddits this account works in'));
+  const chips=el('div');chips.style.cssText='display:flex;flex-wrap:wrap;gap:.35rem;margin-bottom:.45rem';
+  const paint=()=>{
+    chips.textContent='';
+    if(!subs.length){const n=el('span','tiny','none yet — the shared list is used until you add one');n.style.opacity='.75';chips.append(n);return}
+    subs.forEach((x,i)=>{
+      const c=el('span','tag');c.style.cssText='display:inline-flex;align-items:center;gap:.3rem;padding:.2rem .5rem';
+      c.append(document.createTextNode('r/'+x));
+      const rm=el('button','mini','×');rm.style.cssText='padding:0 .35rem;line-height:1.2';
+      rm.setAttribute('aria-label',`Remove r/${x} from ${a.handle}`);
+      rm.onclick=()=>{subs.splice(i,1);paint()};
+      c.append(rm);chips.append(c);
+    });
+  };
+  paint();box.append(chips);
+  const addRow=el('div');addRow.style.cssText='display:flex;gap:.4rem;align-items:center';
+  const addIn=el('input');addIn.placeholder='add a subreddit, e.g. WordPress';addIn.style.cssText=inputCss+';flex:1';
+  addIn.setAttribute('aria-label',`Add a subreddit for ${a.handle}`);
+  const addBtn=el('button','mini','Add');
+  const err=el('div','tiny');err.style.cssText='color:var(--red,#f66);min-height:1em;margin-top:.3rem';
+  const add=()=>{
+    const v=addIn.value.trim().replace(/^\/?r\//i,'');
+    if(!v)return;
+    if(!SUB_RE.test(v)){err.textContent='A subreddit name is 2–21 letters, digits or underscores.';return}
+    if(subs.some(x=>x.toLowerCase()===v.toLowerCase())){err.textContent='r/'+v+' is already on the list.';return}
+    subs.push(v);addIn.value='';err.textContent='';paint();addIn.focus();
+  };
+  addBtn.onclick=add;addIn.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();add()}};
+  addIn.oninput=()=>{err.textContent=""};
+  addRow.append(addIn,addBtn);box.append(addRow,err);
+
+  /* Ceiling + quiet hours */
+  const grid=el('div');grid.style.cssText='display:flex;gap:1.2rem;flex-wrap:wrap;margin-top:.4rem';
+  const cw=el('div');cw.append(label('Replies per day (max)'));
+  const ceil=el('input');ceil.type='number';ceil.min='0';ceil.max='50';ceil.value=a.dailyCeiling==null?'':String(a.dailyCeiling);
+  ceil.style.cssText=inputCss+';width:5.5rem';ceil.setAttribute('aria-label',`Daily ceiling for ${a.handle}`);
+  cw.append(ceil);
+  const hourSel=(v,lbl)=>{const sl=el('select');sl.style.cssText=inputCss;sl.setAttribute('aria-label',lbl);
+    for(let h=0;h<24;h++){const o=el('option','',String(h).padStart(2,'0')+':00');o.value=String(h);if(h===v)o.selected=true;sl.append(o)}return sl};
+  const q=a.quietHours||[0,7];
+  const qw=el('div');qw.append(label('Quiet hours (no activity)'));
+  const qr=el('div');qr.style.cssText='display:flex;gap:.4rem;align-items:center';
+  const qFrom=hourSel(q[0],`Quiet from for ${a.handle}`), qTo=hourSel(q[1],`Quiet until for ${a.handle}`);
+  qr.append(qFrom,el('span','tiny','to'),qTo);qw.append(qr);
+  grid.append(cw,qw);box.append(grid);
+
+  /* Actions */
+  const bar=el('div');bar.style.cssText='display:flex;gap:.5rem;align-items:center;margin-top:.8rem;flex-wrap:wrap';
+  const save=el('button','mini on','Save');
+  const cancel=el('button','mini','Cancel');
+  const adv=el('button','mini','Voice & advanced…');adv.style.marginLeft='auto';
+  cancel.onclick=()=>{EDITING=null;hud()};
+  adv.onclick=()=>{EDITFULL=true;hud()};
+  save.onclick=async()=>{
+    if(addIn.value.trim()){add();if(err.textContent)return}
+    const c=ceil.value===''?undefined:Number(ceil.value);
+    if(c!==undefined&&(!Number.isInteger(c)||c<0||c>50)){err.textContent='Replies per day is a whole number from 0 to 50.';return}
+    const body={handle:a.handle,subreddits:subs,quietHours:[Number(qFrom.value),Number(qTo.value)]};
+    if(c!==undefined)body.dailyCeiling=c;
+    save.disabled=true;save.textContent='saving…';
+    try{
+      const r=await fetch('/api/account/update',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}).then(x=>x.json());
+      if(!r.ok){err.textContent=r.error||'could not save';save.disabled=false;save.textContent='Save';return}
+      EDITING=null;toast('Saved '+a.handle);await load();
+    }catch(e){err.textContent=String(e&&e.message||e);save.disabled=false;save.textContent='Save'}
+  };
+  bar.append(save,cancel,adv);box.append(bar);
+  return box;
+}
+
+function hudButtons(a,multi,acting){
+  const w=el('div','hud-acts'); w.style.cssText='display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.5rem;align-items:center';
+  /* EDIT: subreddits, ceiling, quiet hours and role are saved per account through the same
+     accountEditor + /api/account/update the Accounts screen uses; the HUD had no way to reach it. */
+  if(a.configured){
+    const ed=el('button','mini'+(EDITING===a.handle?' on':''),EDITING===a.handle?'Close settings':'Settings');
+    ed.title="this account's subreddits, daily ceiling, quiet hours";
+    ed.setAttribute('aria-label',`Settings for ${a.handle}`);
+    ed.onclick=()=>{EDITING=EDITING===a.handle?null:a.handle;EDITFULL=false;hud()};
+    w.append(ed);
+  }
+  /* OPEN — the one control that puts a browser in front of the user. Same endpoint the Accounts
+     card uses (4079); no background flag, so launchChrome opens it foreground and visible
+     (server.mjs:2380) rather than minimised the way the loop opens it. This is "use it as it is":
+     the signed-in Chrome for this account, on screen, for the person to drive. If the deploy box
+     has REDBOT_REQUIRE_PROXY=1 and this account is not bound, the server refuses here and the
+     reason is shown. */
+  const open=el('button','mini','Open');
+  open.title="open this account's Chrome so you can use it";
+  open.onclick=async()=>{
+    open.disabled=true; const t=open.textContent; open.textContent='opening…';
+    let res=null;
+    try{ res=await fetch('/api/account/open',{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({handle:a.handle})}).then(x=>x.json()); }
+    catch(e){ res={ok:false,error:String(e&&e.message||e)}; }
+    open.disabled=false; open.textContent=t;
+    if(res&&res.ok) toast('Chrome open for '+a.handle);
+    else toast((res&&res.error)||'could not open the browser');
+  };
+  w.append(open);
+  w.append(actionButton('Check karma',doAction(async say=>{
+    say('Reading their profile…');
+    const rr=await runNow({key:'check-karma',account:a.handle});
+    if(!rr.ok)throw new Error(rr.error||'Could not read the profile — is their browser open?');
+    return 'Karma updated';
+  })));
+  const run=el('button','mini','Run it');
+  run.onclick=async()=>{
+    const held=busy('Starting the loop…');
+    try{
+      const rr=await fetch('/api/auto/start',{method:'POST',headers:{'content-type':'application/json'},
+        body:JSON.stringify({account:a.handle,everyMinutes:10})}).then(x=>x.json());
+      await pulseCheck();await load();
+      if(rr&&rr.ok)held.done('Started'); else held.fail((rr&&rr.error)||'Could not start');
+    }catch(e){held.fail(String(e&&e.message||e))}finally{held.done()}
+  };
+  w.append(run);
+  const rev=el('button','mini','Review');
+  rev.onclick=()=>{ ACCT_FILTER=a.handle; go('review'); toast('Review, as '+a.handle); };
+  w.append(rev);
+  if(multi){
+    if(a.handle===acting){
+      const t=el('span','tag ok','acting'); t.style.marginLeft='.2rem'; w.append(t);
+    }else{
+      /* Same endpoint the Accounts card uses (4961): select which account this machine acts as,
+         then re-read setup+state because the choice changes what every other screen reports on. */
+      const act=el('button','mini','Act as');
+      act.onclick=async()=>{
+        act.disabled=true; act.textContent='choosing…';
+        let res=null;
+        try{ res=await fetch('/api/account/select',{method:'POST',headers:{'content-type':'application/json'},
+          body:JSON.stringify({handle:a.handle})}).then(x=>x.json()); }
+        catch(e){ res={ok:false,error:String(e&&e.message||e)}; }
+        if(res&&res.ok){ await loadSetup(); await load(); hud(); toast('redbot now acts as '+a.handle); }
+        else{ act.disabled=false; act.textContent='Act as'; toast((res&&res.error)||'could not choose that account'); }
+      };
+      w.append(act);
+    }
+  }
+  return w;
+}
+function hud(){
+  const r=$('#v-hud'); r.textContent='';
+  const head=el('div','sec-row');
+  const hl=el('div');
+  hl.append(el('h2','sec','Accounts'));
+  hl.append(el('div','sub','every account on one screen'));
+  head.append(hl);
+  const right=el('div'); right.style.cssText='display:flex;align-items:center;gap:.6rem';
+  const tog=el('div'); tog.style.cssText='display:inline-flex;gap:.3rem';
+  const mk=(k,l)=>{const b=el('button','mini'+(HUDVIEW===k?' on':''),l);b.onclick=()=>{if(HUDVIEW!==k){HUDVIEW=k;hud()}};return b};
+  tog.append(mk('list','List'),mk('thumbs','Thumbs'));
+  const add=el('button','mini srcbtn','Add an account');
+  add.title='type the username, press one button — you only sign in';
+  add.onclick=()=>openDialog('Add an account','type the username, press one button',addAccount);
+  right.append(tog,add);
+  head.append(right);
+  r.append(head);
+
+  if(!S||!S.accounts||!S.accounts.length){
+    r.append(el('div','note','No accounts yet. Add one to begin.'));
+    return;
+  }
+  const multi=S.accounts.length>1;
+  const selReq=(SETUP&&!SETUP.error)?(SETUP.requirements||[]).find(x=>x.id==='account'):null;
+  const acting=selReq&&selReq.ok?selReq.detail.replace(/^acting as /,''):null;
+
+  const stageTag=a=>{
+    const st=STAGE(a.karma);
+    const cls=a.karma==null?'stop':(st&&st.n===1?'stop':(st&&st.n===3?'ok':'no'));
+    const label=a.karma==null?'never measured':(st?st.label:'—');
+    return `<span class="tag ${cls}">${esc(label)}</span>`;
+  };
+  const meta=a=>
+    `${a.dailyCeiling!=null?esc('ceiling '+a.dailyCeiling+'/day'):'no limit set'} · `+
+    `quiet ${a.quietHours?esc(a.quietHours[0]+':00–'+a.quietHours[1]+':00'):'not set'} · `+
+    `${esc(zoneRead(a.location))} · `+
+    `${Array.isArray(a.subreddits)&&a.subreddits.length?esc(a.subreddits.map(x=>'r/'+x).join(', ')):'no subreddits set'}`;
+  const score=a=>{const s=el('div','score');if(a.karma==null)s.style.color='var(--ink-3)';s.textContent=a.karma==null?'—':String(a.karma);return s};
+
+  if(HUDVIEW==='thumbs'){
+    const g=el('div','cards');
+    S.accounts.forEach(a=>{
+      const c=el('div','card'+(a.handle===acting?' attn':''));
+      c.append(el('div','chead',`<b>${esc(a.handle)}</b>`+(a.role?`<span class="tag">${esc(a.role)}</span>`:'')+stageTag(a)));
+      const sr=el('div'); sr.style.cssText='display:flex;align-items:baseline;gap:.4rem;margin:.3rem 0';
+      sr.append(score(a)); sr.append(el('span','tiny','karma'));
+      c.append(sr);
+      c.append(el('p','jw',meta(a)));
+      c.append(hudButtons(a,multi,acting));
+      if(a.configured&&EDITING===a.handle)c.append(acctPanel(a));
+      g.append(c);
+    });
+    r.append(g);
+  }else{
+    const list=el('div'); list.style.cssText='display:flex;flex-direction:column;gap:.5rem;margin-top:.6rem';
+    S.accounts.forEach(a=>{
+      const st=STAGE(a.karma);
+      const row=el('div','job'+(a.karma==null?' stop':(st&&st.n===1?' stop':' ok')));
+      row.append(el('div','sp'));
+      const b=el('div','jb');
+      b.append(el('div','jmeta',stageTag(a)+`<span class="sr">${esc(a.handle)}</span>`+(a.role?` <span class="tag">${esc(a.role)}</span>`:'')));
+      b.append(el('p','jw',meta(a)));
+      b.append(hudButtons(a,multi,acting));
+      if(a.configured&&EDITING===a.handle)b.append(acctPanel(a));
+      row.append(b);
+      const jr=el('div','jr'); jr.append(score(a));
+      row.append(jr);
+      list.append(row);
+    });
+    r.append(list);
+  }
+}
+
+const R={hud,today,accounts,review,discovery,outcomes,logs,summary};
 function go(v){
   CUR=v;
   document.querySelectorAll('.steps .step').forEach(b=>b.setAttribute('aria-current',b.dataset.v===v?'page':'false'));
@@ -7235,6 +7489,12 @@ function go(v){
   scrollTo({top:0,behavior:'instant'});
 }
 document.querySelectorAll('.steps .step').forEach(b=>b.onclick=()=>go(b.dataset.v));
+/* The tab strip is hidden (HUD is the only page); the logo is the way back to it from any
+   drill-down a card opens — Review, Threads, Results. Keyboard: Enter/Space, since it is a span. */
+(()=>{ const home=$('#homeBtn'); if(!home)return;
+  home.onclick=()=>go('hud');
+  home.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); go('hud'); } };
+})();
 /* ---------------- walkthrough ----------------
  * Opens itself once, on the first visit, and never again unasked. After that it is the ?
  * in the bar. Opening it from a screen highlights that screen's section, so the answer to

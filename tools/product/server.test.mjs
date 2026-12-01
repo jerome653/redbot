@@ -2873,8 +2873,9 @@ test('no box types a timezone, and no card prints one without a date', () => {
     'and it must say "never measured" rather than showing a zone nothing has checked');
 
   const sites = [...code.matchAll(/zoneRead\(a\.location\)/g)];
-  assert.equal(sites.length, 2,
-    `both surfaces that used to print a.timezone must read the measurement instead — found ${sites.length}`);
+  assert.equal(sites.length, 3,
+    `every surface that renders the zone must read the measurement via zoneRead, never a bare `
+    + `a.timezone — the Today card, the limits rail, and the HUD card (3 expected) — found ${sites.length}`);
 });
 
 /**

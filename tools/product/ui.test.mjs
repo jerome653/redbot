@@ -301,7 +301,17 @@ async function tab(page, v) {
                                null, { timeout: 5000 });
     return;
   }
-  await page.click(`.step[data-v="${v}"]`);
+  /**
+   * 4.0.0: the HUD is the only page and the tab strip is hidden (`#steps` display:none). The
+   * other screens still exist — a card's Review / Threads buttons drill into them and the logo
+   * returns to the HUD. The hidden tab buttons keep their handlers (they call the same `go(v)`
+   * router those drill-down buttons call, and `go` itself is private to the page's IIFE), so the
+   * hidden tab is clicked through the DOM. A Playwright click would time out on visibility; the
+   * real click is used only if a build shows the strip again.
+   */
+  const step = page.locator(`.step[data-v="${v}"]`);
+  if (await step.isVisible()) await step.click();
+  else await step.evaluate((n) => n.click());
   await page.waitForFunction((k) => !document.querySelector('#v-' + k)?.hidden, v, { timeout: 5000 });
 }
 
@@ -378,8 +388,10 @@ test('the bar reports every screen\'s count, and the banner says nothing has bee
     assert.equal(await page.textContent('#nAcc'), '2');
     /* The number is still written (this read), but a zero count shows no pill. */
     assert.equal(await page.textContent('#nOut'), '0');
-    assert.ok(await page.isHidden('#nOut'), 'a zero count must not wear a badge');
-    assert.ok(await page.isVisible('#nAcc'), 'a real count must');
+    /* 4.0.0 hides the whole strip, so visibility says nothing about the badge; the badge's own
+       `hidden` flag (set by badge() in index.html) is the mechanism, and it is what is pinned. */
+    assert.ok(await page.$eval('#nOut', (n) => n.hidden), 'a zero count must not wear a badge');
+    assert.ok(!(await page.$eval('#nAcc', (n) => n.hidden)), 'a real count must');
 
     const banner = await page.textContent('#banner');
     assert.match(banner, /Nothing has been sent yet/i,
@@ -404,51 +416,39 @@ const chromeText = (page) => page.evaluate(() =>
     .replace(/\s+/g, ' ')
     .toLowerCase());
 
-test('the headline figures live on the tabs, and the waiting count clicks through', async () => {
+test('the HUD is the one page: every account on it, the tab strip hidden, and the logo the way home', async () => {
   /**
-   * THE TICKER IS GONE, AND THIS TEST NOW PINS WHAT REPLACED IT.
+   * 4.0.0 REPLACED THE TAB STRIP WITH THE HUD, AND THIS TEST NOW PINS WHAT REPLACED IT.
    *
-   * Five figures used to sit in the ledge between the logo and the controls. Every one that
-   * mattered daily is also a badge on the tab that owns it, so the strip was a second reading of
-   * the same numbers — and being flexible-width it decided where the navigation wrapped, so the
-   * tabs moved depending on how many figures rendered.
-   *
-   * What survives is the contract underneath it: the state of the work must be readable WITHOUT
-   * choosing a screen, and the figure that means WORK must still take you to that work. The tabs
-   * carry both. `decided` and `removals` are no longer in the chrome — they were never daily, and
-   * they live on Results beside the record they describe.
+   * The headline figures used to be badges on the tabs. The tabs are hidden now (`#steps`
+   * display:none) and the HUD — one card per account with its karma, limits and buttons — is
+   * the page the app opens on. The contract underneath survives: the state of the fleet is
+   * readable without choosing a screen, a card's Review button takes you to that account's
+   * work, and there is one obvious way back (the logo).
    */
-  const { context, page } = await open();
+  const { context, page, errors } = await open();
   try {
-    const txt = await chromeText(page);
-    /* Lower case: `chromeText` lowercases what it collects, so these are the tab labels as that
-       helper sees them, not as they are written in the markup. */
-    for (const [what, label, n] of [
-      ['pending replies', 'review', '3'],
-      ['accounts', 'accounts', '2']
-    ]) {
-      assert.match(txt, new RegExp(`${label}[^0-9]{0,4}${n}`),
-        `the chrome must report ${what} = ${n} on its tab; got: ${txt}`);
-    }
-    /* CHANGED INTENT (2026-08-02). published = 0 used to render as a literal "0" beside the
-       tab name; a zero count now shows NO badge, so none-ness is carried by absence and the
-       "empty on purpose" story stays on the Results screen itself. The shell test pins the
-       mechanism (#nOut keeps its number but is hidden); this pins the presentation. */
-    assert.doesNotMatch(txt, /results[^0-9]{0,4}0/,
-      'a zero count must not wear a badge on the tab');
+    assert.ok(await page.isVisible('#v-hud'), 'the app must open on the HUD');
+    assert.ok(await page.isHidden('#steps'), 'the tab strip is hidden in the HUD build');
 
-    /* The version sits beside the name, and it comes from the SERVER (APP_VERSION in server.mjs)
-       rather than from a constant in the page — a hand-maintained version string is one that lies
-       after the first release nobody edited it for. */
+    const hudTxt = await page.textContent('#v-hud');
+    for (const handle of ['docs-architect']) {
+      assert.match(hudTxt, new RegExp(handle), `the HUD must list ${handle}; got: ${hudTxt}`);
+    }
+    assert.match(hudTxt, /212/, 'a measured account shows its karma on the HUD');
+
+    /* The version still sits beside the name, from the SERVER, not a page constant. */
+    const txt = await chromeText(page);
     assert.match(txt, /v9\.9\.9/, `the running version must be shown in the chrome; got: ${txt}`);
 
-    /* The tab badge is the click now — and it was always the more obvious target than a figure
-       in a strip. */
-    await tab(page, 'today');
-    await page.locator('.step[data-v="review"]').click();
-    await page.waitForFunction(() => !document.querySelector('#v-review')?.hidden,
-                               null, { timeout: 5000 });
-    assert.ok(await page.isHidden('#v-today'), 'the waiting figure must lead to Review');
+    /* A card's Review button is the drill-down; the logo is the way back. */
+    await page.locator('#v-hud button', { hasText: /^Review$/ }).first().click();
+    await page.waitForFunction(() => !document.querySelector('#v-review')?.hidden, null, { timeout: 5000 });
+    assert.ok(await page.isHidden('#v-hud'), 'Review must replace the HUD, not stack under it');
+    await page.click('#homeBtn');
+    await page.waitForFunction(() => !document.querySelector('#v-hud')?.hidden, null, { timeout: 5000 });
+    assert.ok(await page.isHidden('#v-review'), 'the logo must lead back to the HUD');
+    assert.deepEqual(errors, [], 'the HUD round trip must not throw');
   } finally { await context.close(); }
 });
 
@@ -575,7 +575,7 @@ test('the guide answers ? and Escape, and reports the fact-checker\'s real recor
   } finally { await context.close(); }
 });
 
-test('every screen is reachable from the bar and renders its own heading', async () => {
+test('every screen is reachable and renders its own heading', async () => {
   const { context, page, errors } = await open();
   try {
     for (const [v, expect] of [
@@ -2892,8 +2892,14 @@ test('Pull accounts asks for the ticked accounts and no others', async () => {
       () => document.querySelector('#nRev')?.textContent === '3', null, { timeout: 15000 });
 
     await tab(page, 'setup');
-    const fold = page.locator('#v-setup details.fold').filter({ hasText: 'Dashboard sync' }).first();
-    if (!(await fold.evaluate((n) => n.open))) await fold.locator('summary').first().click();
+    /* 4.0.0 moved Dashboard sync inside the collapsed "Advanced" fold, so two disclosures stand
+       between the panel and the button — opened outer first, the way a person does. `.last()`
+       is the innermost match: the Advanced fold also contains the text "Dashboard sync". */
+    for (const name of ['Advanced', 'Dashboard sync']) {
+      const d = page.locator('#v-setup details.fold').filter({ hasText: name }).last();
+      if (!(await d.evaluate((n) => n.open))) await d.locator('summary').first().click();
+    }
+    const fold = page.locator('#v-setup details.fold').filter({ hasText: 'Dashboard sync' }).last();
 
     await fold.getByRole('button', { name: 'Pull accounts' }).click();
     await page.waitForSelector('#dialog:not([hidden])', { timeout: 5000 });

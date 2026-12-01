@@ -345,13 +345,14 @@ describe('the first-boot setup gate', () => {
       panel: !document.querySelector('#settings')?.hidden,
       scrim: !document.querySelector('#scrim')?.hidden,
       guideOpen: !document.querySelector('#guide')?.hidden,
-      today: !document.querySelector('#v-today')?.hidden
+      /* 4.0.0: the app opens on the one-page HUD, not on Today. */
+      hud: !document.querySelector('#v-hud')?.hidden
     }));
     assert.equal(shown.panel, false,
       'Settings opened itself on boot — a durable blocker must be reported, not shown');
     assert.equal(shown.scrim, false, 'the scrim is up with no panel behind it');
     assert.equal(shown.guideOpen, false, 'the walkthrough opened itself');
-    assert.equal(shown.today, true, 'the app did not open on the console');
+    assert.equal(shown.hud, true, 'the app did not open on the HUD');
   });
 
   test('the gear still carries its attention dot while something is unmet', async () => {
@@ -413,13 +414,19 @@ describe('the first-boot setup gate', () => {
     assert.equal(closed.panel, false, 'Escape did not close Settings — the gate is a trap');
     assert.equal(closed.scrim, false, 'the scrim outlived the panel, so the console stays unclickable');
 
-    /* Every remaining tab must actually change the screen. Setup is not among them by design. */
+    /* Every remaining screen must actually change. 4.0.0 hides the tab strip (the HUD is the one
+       page; its cards drill in), so each hidden tab's own handler is fired through the DOM — a
+       fresh install has no account cards to drill from. Setup is not among them by design. */
     for (const v of ['discovery', 'review', 'outcomes', 'accounts', 'today']) {
-      await page.click(`.steps .step[data-v="${v}"]`);
+      await page.locator(`.steps .step[data-v="${v}"]`).evaluate((n) => n.click());
       const on = await page.evaluate(
         (name) => !document.querySelector(`#v-${name}`)?.hidden, v);
       assert.equal(on, true, `the gate blocked navigation to ${v}, which locks a person out of the fix`);
     }
+    /* The logo is the visible way home to the HUD from any drill-down. */
+    await page.click('#homeBtn');
+    assert.equal(await page.evaluate(() => !document.querySelector('#v-hud')?.hidden), true,
+      'the logo did not lead back to the HUD');
 
     await page.click('#settingsBtn');
     const reopened = await page.evaluate(() => !document.querySelector('#settings')?.hidden);

@@ -111,7 +111,33 @@ test('collectKarma: both fail → not ok, and each source says why', async () =>
   assert.match(all, /profile page.*no karma text/i);
 });
 
-import { extraKarmaObservations } from "../probe-karma.js";
+import { extraKarmaObservations, accountCreatedISO } from "../probe-karma.js";
+
+test('accountCreatedISO: about.json joined (already ISO) passes through as an ISO instant', () => {
+  assert.equal(accountCreatedISO({ cakeDay: null, joined: '2024-10-20T00:00:00.000Z' }), '2024-10-20T00:00:00.000Z');
+});
+
+test('accountCreatedISO: a profile-page cake-day string is parsed to a non-null ISO instant', () => {
+  // Date-only strings parse in the host timezone, so the exact instant is machine-dependent;
+  // assert it is a real ISO that re-parses to the same moment Date.parse gave, not a fixed offset.
+  const out = accountCreatedISO({ cakeDay: 'Oct 12, 2026', joined: null });
+  assert.ok(out && !Number.isNaN(Date.parse(out)), `a parseable cake day yields an ISO: ${out}`);
+  assert.equal(Date.parse(out!), Date.parse('Oct 12, 2026'));
+});
+
+test('accountCreatedISO: cake day wins over joined when both are present', () => {
+  const both = accountCreatedISO({ cakeDay: 'Oct 12, 2026', joined: '2020-01-01T00:00:00.000Z' });
+  assert.equal(both, accountCreatedISO({ cakeDay: 'Oct 12, 2026', joined: null }), 'joined is ignored when cakeDay is present');
+  assert.notEqual(both, '2020-01-01T00:00:00.000Z', 'the joined value is not the one used');
+});
+
+test('accountCreatedISO: an unparseable date is null, not a crash or an Invalid Date', () => {
+  assert.equal(accountCreatedISO({ cakeDay: 'sometime last year', joined: null }), null);
+});
+
+test('accountCreatedISO: both absent is null', () => {
+  assert.equal(accountCreatedISO({ cakeDay: null, joined: null }), null);
+});
 
 test("extraKarmaObservations records comment and post karma when both are numeric (about.json)", () => {
   const out = extraKarmaObservations({ karma: 5, postKarma: 2, commentKarma: 3, cakeDay: null, joined: null });

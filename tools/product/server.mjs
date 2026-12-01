@@ -2343,6 +2343,27 @@ async function launchChrome(handle, { background = false } = {}) {
   const proxied = !!(exit && exit.proxied && exit.ok);
 
   /**
+   * DEPLOY BIND REQUIREMENT — the one branch the exit logic above leaves open.
+   *
+   * A CONFIGURED exit already fails closed: relayApi.ensure refused it above (2341) if it could
+   * not be proven, so nothing spawns. The gap is the "not proxied" case — an account with NO exit
+   * ever vetted launches on this computer's own connection (the branch documented above as "the
+   * ONLY branch that adds no flag"). On a deployed box that is the real IP leaking.
+   *
+   * REDBOT_REQUIRE_PROXY=1 (set on the deploy box, OFF by default so local/dev is unchanged) makes
+   * that branch a refusal too: no account opens a browser here until it is bound to a vetted exit.
+   * Reddit fixes an account to the address it first appears from with no undo, so refusing is the
+   * safe failure — the same reasoning launchChrome already applies to a foreign debug port and to
+   * an unprovable proxy.
+   */
+  if (process.env.REDBOT_REQUIRE_PROXY === '1' && !proxied) {
+    return { ok: false, error:
+      `${a.handle} has no vetted exit bound, and this redbot is in bound-exit-required mode `
+      + `(REDBOT_REQUIRE_PROXY=1), so it did not open a browser on this computer's own connection. `
+      + `Bind a US exit with \`redbot proxy vet ${a.handle}\` — a PASS pins the account to it.` };
+  }
+
+  /**
    * THE TIMEZONE MUST AGREE WITH THE ADDRESS — and that check has MOVED, deliberately.
    *
    * It used to stand here, before `spawn`, comparing `a.timezone` from the database against
