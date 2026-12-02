@@ -24,7 +24,7 @@ import {
 import { createHash } from 'node:crypto';
 import { ensureData } from './config.js';
 import { getPool, withTransaction } from './db.js';
-import { upsertThreads, loadThreadsFromDb, countThreadsInDb } from './db/threads.js';
+import { upsertThreads, loadThreadsFromDb, countThreadsInDb, collectedRedditFreshnessInDb } from './db/threads.js';
 import {
   upsertGapAnalyses, loadGapAnalyses,
   upsertAssessments, loadAssessmentsFromDb
@@ -158,6 +158,14 @@ export async function loadAssessments(): Promise<OpportunityAssessment[]> {
  */
 export async function countThreads(): Promise<number> {
   return countThreadsInDb(getPool());
+}
+
+/**
+ * Reddit post id -> most recent collected_at (ms) for the whole corpus. `read` uses it to avoid
+ * re-opening a thread it already has and that is still fresh. Cheap (see collectedRedditFreshnessInDb).
+ */
+export async function collectedRedditFreshness(): Promise<Map<string, number>> {
+  return collectedRedditFreshnessInDb(getPool());
 }
 
 export async function saveAssessments(incoming: OpportunityAssessment[]): Promise<void> {
