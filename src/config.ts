@@ -331,12 +331,18 @@ export const config = {
 
   /**
    * The one sanctioned AI-provenance disclosure. The linter blocks arbitrary "as an AI" /
-   * "generated with Claude" text by design, but that left an operator unable to comply where a
-   * subreddit REQUIRES an AI label (evaluation M5). This exact line is exempt from the
-   * assistant-voice checks — an opt-in a person adds during review, not something the model is
-   * allowed to invent — so labeling is possible without disabling a gate.
+   * "generated with Claude" text by design, but that left no way to comply where a subreddit
+   * REQUIRES an AI label (evaluation M5). This exact line is exempt from the assistant-voice
+   * checks so labeling is possible without disabling a gate; the model is still never allowed
+   * to invent its own.
+   *
+   * It is attached automatically to every UNATTENDED reply (src/commands/reply.ts), where no
+   * person reviews the post before it goes out — so the wording states only what is true of an
+   * auto post: that it was drafted with AI. It makes NO claim of human review (the earlier
+   * wording did, which was false for `redbot auto`). FTC 16 CFR 255 provenance, attached rather
+   * than hoped for. A person labeling their own reply may use the same line.
    */
-  aiDisclosureLine: 'Disclosure: this reply was drafted with AI assistance and reviewed by a person before posting.',
+  aiDisclosureLine: 'Disclosure: this reply was drafted with AI assistance.',
 
   /**
    * 'cli'      shells out to Claude Code (uses the operator's existing subscription, no key).

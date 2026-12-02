@@ -12,7 +12,7 @@ import { commentTextMatches } from '../reddit/post.js';
 const BODY = 'Check the PHP error log first — a 502 from admin-ajax.php after a PHP 8.2 upgrade is usually a fatal in a plugin that has not caught up.';
 
 test('a comment node that contains the body (plus a disclosure line and chrome) matches', () => {
-  const rendered = `docs-architect · 2m\n\n${BODY}\n\nDisclosure: this reply was drafted with AI assistance and reviewed by a person before posting.\n\nReply  Share  Report`;
+  const rendered = `docs-architect · 2m\n\n${BODY}\n\nDisclosure: this reply was drafted with AI assistance.\n\nReply  Share  Report`;
   assert.equal(commentTextMatches(rendered, BODY), true);
 });
 

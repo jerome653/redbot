@@ -249,3 +249,18 @@ test('both drafting prompts tell the model not to use em dashes', async () => {
   const rule = /No em dashes/g;
   assert.equal(src.match(rule)?.length ?? 0, 2, 'draftPrompt and warmupPrompt each carry the rule');
 });
+
+test('the sanctioned AI line is honest for an unattended post: no claim of human review', () => {
+  assert.ok(!/reviewed by a person/i.test(config.aiDisclosureLine), config.aiDisclosureLine);
+  assert.ok(/drafted with AI/i.test(config.aiDisclosureLine), config.aiDisclosureLine);
+  const r = lintDraft(withAiDisclosure(GOOD));
+  assert.equal(r.ok, true, r.issues.join('; '));
+  assert.equal(r.mentionsBrand, false);
+});
+
+test('withAiDisclosure is idempotent: appending twice leaves one label', () => {
+  const once = withAiDisclosure(GOOD);
+  const twice = withAiDisclosure(once);
+  assert.equal(once, twice);
+  assert.equal(twice.split(config.aiDisclosureLine).length - 1, 1);
+});
