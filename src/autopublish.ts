@@ -160,7 +160,10 @@ export function publishBarSummary(bar: VerdictBar = publishBar()): string {
   /* The warmup waiver (unattendedPublishDecision) applies under REDDIT and ESCALATE only, so only
      those two lines name it; read from the same set the decision reads. */
   const warmup = `, except a warmup comment that passes the warming rules, which is not held by ${[...WARMUP_WAIVABLE_ADVISORIES].join(', ').replace(/, ([^,]*)$/, ' or $1')}`;
-  if (bar === 'ESCALATE') return `on a CERTIFIED or ESCALATE verdict ${gates.slice(0, -1)}${warmup}.`;
+  if (bar === 'ESCALATE') {
+    return `on a CERTIFIED or ESCALATE verdict, or a warmup comment whose REJECT names only warning rules ` +
+      `(${[...SOFT_RULES].join(', ')}) or ${[...WARMUP_WAIVABLE].join(', ')}, ${gates.slice(0, -1)}${warmup}.`;
+  }
   if (bar === 'REDDIT') {
     return `on any verdict, REJECT included, whose certification names only warning rules (${[...SOFT_RULES].join(', ')}), ` +
       `${gates.slice(0, -1)}${warmup} (REDBOT_PUBLISH_MIN_VERDICT=REDDIT); ` +
@@ -233,8 +236,12 @@ function warmupEligible(body: string | null | undefined): boolean {
 
 const VERDICTS: ReadonlySet<string> = new Set(['CERTIFIED', 'ESCALATE', 'REJECT']);
 
-/** What REDDIT asks of the certification row. Returns a refusal, or the soft rules it waived. */
-function redditBar(input: CertificationInput, verdict: string): { refuse: string } | { waived: string[] } {
+/** The shared certification rule-filter for the REDDIT bar and the ESCALATE warmup path: it
+    integrity-checks the newest cert row (it exists, its verdict matches the draft row, its
+    certifiedAt matches cert_at), then waives SOFT_RULES — plus, for an eligible warmup only,
+    WARMUP_WAIVABLE — and refuses on any remaining hard rule. ONE place, so REDDIT and ESCALATE
+    cannot word a warmup refusal two different ways. Returns a refusal, or the rules it waived. */
+function certRuleBar(input: CertificationInput, verdict: string): { refuse: string } | { waived: string[] } {
   /* Verdict and rules from ONE row, the newest: certifications are append-only, and a verdict
      from one run judged against the rules of another is a verdict nobody computed. */
   const row = input.latestCert;
@@ -302,12 +309,19 @@ export function certificationOnlyRefusal(input: CertificationInput):
     return { refuse: 'the draft carries no certification verdict — nothing has checked its claims' };
   }
   const bar = publishBar();
-  if (!clearsBar(verdict, bar)) {
+  /* ESCALATE gives a warmup REJECT the same second chance REDDIT does: a REJECT held ONLY by
+     waivable rules clears, judged by the exact rule-filter REDDIT runs (certRuleBar), so the two
+     bars cannot word a warmup refusal two different ways. A NON-warmup REJECT still fails
+     clearsBar and refuses here; CERTIFIED and ESCALATE verdicts, and the REDDIT/CERTIFIED/ANY
+     bars, are untouched. The filter keeps REDDIT's integrity checks, so a REJECT row from a
+     different run is not waived under ESCALATE either. */
+  const escalateWarmupReject = bar === 'ESCALATE' && verdict === 'REJECT' && warmupEligible(input.warmupBody);
+  if (!clearsBar(verdict, bar) && !escalateWarmupReject) {
     return { refuse: `certification verdict is ${verdict}, and this install requires ${bar === 'ANY' || bar === 'REDDIT' ? 'a verdict' : bar} to publish unattended` };
   }
-  const reddit = bar === 'REDDIT' ? redditBar(input, verdict) : null;
-  if (reddit && 'refuse' in reddit) return { refuse: `REDDIT bar: ${reddit.refuse}` };
-  return { verdict, bar, waived: reddit ? reddit.waived : null };
+  const filtered = bar === 'REDDIT' || escalateWarmupReject ? certRuleBar(input, verdict) : null;
+  if (filtered && 'refuse' in filtered) return { refuse: `${bar} bar: ${filtered.refuse}` };
+  return { verdict, bar, waived: filtered ? filtered.waived : null };
 }
 
 export function unattendedPublishDecision(input: UnattendedInput): UnattendedDecision {

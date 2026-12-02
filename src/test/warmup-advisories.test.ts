@@ -78,11 +78,18 @@ test('under ESCALATE a contribution draft still refuses on those advisories', ()
   assert.ok(d.why.includes('triage'), d.why);
 });
 
-test('under ESCALATE a REJECT warmup still never publishes', () => {
-  const d = withBar('ESCALATE', () => unattendedPublishDecision({ ...base, certVerdict: 'REJECT',
+test('under ESCALATE a REJECT warmup clears on waivable rules, but a hard rule still refuses', () => {
+  /* PR fix/argus-calibration, 2026-12-02: ESCALATE now gives a warmup REJECT the SAME verdict-bar
+     second chance REDDIT does — base.latestCert carries only soft rules, so this REJECT clears and
+     its triage advisory is waived. A hard rule beside them still refuses, naming the hard rule. */
+  const softOnly = withBar('ESCALATE', () => unattendedPublishDecision({ ...base, certVerdict: 'REJECT',
     latestCert: { ...base.latestCert, verdict: 'REJECT' }, warmupBody: PROD, gates: adv('triage') }));
-  assert.equal(d.publish, false);
-  assert.match(d.why, /REJECT/);
+  assert.equal(softOnly.publish, true, softOnly.why);
+  const hard = withBar('ESCALATE', () => unattendedPublishDecision({ ...base, certVerdict: 'REJECT',
+    latestCert: { ...base.latestCert, verdict: 'REJECT', rules: ['overconfident-language', 'fatal-contradiction'] },
+    warmupBody: PROD, gates: adv('triage') }));
+  assert.equal(hard.publish, false);
+  assert.match(hard.why, /fatal-contradiction/);
 });
 
 test('under ESCALATE every other advisory still refuses a warmup', () => {
