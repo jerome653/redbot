@@ -58,10 +58,48 @@ test('a warmup body that fails the warming rules gets no waiver', () => {
   assert.equal(d.publish, false);
 });
 
-test('outside REDDIT nothing is waived', () => {
-  const d = withBar('ESCALATE', () => unattendedPublishDecision({ ...base, warmupBody: PROD, gates: adv('triage') }));
+/* Production 2026-11-18..26: the 2026-11-05 drop-in moved the bar REDDIT -> ESCALATE, and from then
+   every warmup that cleared the verdict (7 CERTIFIED, 18 ESCALATE) was refused on exactly these
+   contribution-only advisories: 0 warmups published. ESCALATE is the STRICTER verdict bar, so it
+   takes the same warmup waiver REDDIT does. */
+test('under ESCALATE the same warmup waiver applies (CERTIFIED and ESCALATE verdicts)', () => {
+  for (const v of ['CERTIFIED', 'ESCALATE']) {
+    const d = withBar('ESCALATE', () => unattendedPublishDecision({ ...base, certVerdict: v,
+      latestCert: { ...base.latestCert, verdict: v }, warmupBody: PROD,
+      gates: adv('quality:too-short', 'triage', 'priority', 'not-a-question', 'certification') }));
+    assert.equal(d.publish, true, `${v}: ${d.why}`);
+    assert.match(d.why, /warmup waived advisories: quality:too-short, triage, priority, not-a-question/);
+  }
+});
+
+test('under ESCALATE a contribution draft still refuses on those advisories', () => {
+  const d = withBar('ESCALATE', () => unattendedPublishDecision({ ...base, warmupBody: null, gates: adv('triage') }));
   assert.equal(d.publish, false);
   assert.ok(d.why.includes('triage'), d.why);
+});
+
+test('under ESCALATE a REJECT warmup still never publishes', () => {
+  const d = withBar('ESCALATE', () => unattendedPublishDecision({ ...base, certVerdict: 'REJECT',
+    latestCert: { ...base.latestCert, verdict: 'REJECT' }, warmupBody: PROD, gates: adv('triage') }));
+  assert.equal(d.publish, false);
+  assert.match(d.why, /REJECT/);
+});
+
+test('under ESCALATE every other advisory still refuses a warmup', () => {
+  for (const g of ['duplicate', 'locked', 'archived', 'warming:spacing', 'window', 'health', 'stale-thread', 'quality:generic']) {
+    const d = withBar('ESCALATE', () => unattendedPublishDecision({ ...base, warmupBody: PROD, gates: adv('triage', g) }));
+    assert.equal(d.publish, false, g);
+    assert.ok(d.why.includes(g), `${g}: ${d.why}`);
+  }
+});
+
+test('outside REDDIT and ESCALATE nothing is waived', () => {
+  for (const bar of ['CERTIFIED', 'ANY']) {
+    const d = withBar(bar, () => unattendedPublishDecision({ ...base, certVerdict: 'CERTIFIED',
+      latestCert: { ...base.latestCert, verdict: 'CERTIFIED' }, warmupBody: PROD, gates: adv('triage') }));
+    assert.equal(d.publish, false, bar);
+    assert.ok(d.why.includes('triage'), `${bar}: ${d.why}`);
+  }
 });
 
 test('the waivable set is exactly the four', () => {
