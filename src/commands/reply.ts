@@ -36,7 +36,7 @@ import { replyToComment } from '../reddit/actions.js';
 import { parseReplyBackDraftId, replyContext } from '../reply-back.js';
 import { loadInteractions } from '../interactions.js';
 import { observeUrl } from './observe.js';
-import { lintDraft, ensureDisclosure } from '../disclosure.js';
+import { lintDraft, ensureDisclosure, withAiDisclosure } from '../disclosure.js';
 import { evaluateGates } from '../gates.js';
 import { unattendedPublishDecision, certificationOnlyRefusal, publishBar, type UnattendedInput } from '../autopublish.js';
 import { latestCertification } from '../db/certifications.js';
@@ -627,6 +627,22 @@ export async function reply(
           draftId: target.id, why: again.why, stage: 'final', ...warmTag, ...backTag
         });
         return 1;
+      }
+    }
+
+    /**
+     * Unattended posts carry the sanctioned AI-provenance label. There is no person reviewing
+     * an `redbot auto` reply before it goes out, so the FTC 16 CFR 255 provenance is attached
+     * here rather than hoped for. The line is exempt from the assistant-voice lint and excluded
+     * from the length rule (src/disclosure.ts), and `withAiDisclosure` is idempotent, so a body
+     * that already carries it is left unchanged. Attended paths (a person types SEND) are not
+     * touched: a human who wants the label adds it during the edit step.
+     */
+    if (autoInput) {
+      const labelled = withAiDisclosure(target.body);
+      if (labelled !== target.body) {
+        target.body = labelled;
+        await saveDraft(target);
       }
     }
 

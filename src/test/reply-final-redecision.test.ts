@@ -37,7 +37,8 @@ if (migrated.status !== 0) throw new Error(`migrate up failed:\n${migrated.stdou
    final check (step 6). */
 const script: { gates: GateResult[]; karma: number[] } = { gates: [], karma: [] };
 const calls = { gates: 0, health: 0, view: 0, publish: 0 };
-beforeEach(() => { Object.assign(calls, { gates: 0, health: 0, view: 0, publish: 0 }); });
+const submitted: string[] = [];
+beforeEach(() => { Object.assign(calls, { gates: 0, health: 0, view: 0, publish: 0 }); submitted.length = 0; });
 
 const gates = (advisories: GateBlock[] = []): GateResult => ({
   allow: true, blocks: [], advisories, warnings: [],
@@ -90,8 +91,9 @@ mock.module(mod('../behavior.js'), {
 mock.module(mod('../reddit/post.js'), {
   namedExports: {
     ...(await import('../reddit/post.js')),
-    publishComment: async () => {
+    publishComment: async (_page: unknown, _permalink: string, body: string) => {
       calls.publish++;
+      submitted.push(body);
       return { ok: true, url: 'https://example.invalid/c/1', commentPermalink: 'https://example.invalid/c/1', commentId: 't1_stub' };
     }
   }
@@ -105,6 +107,7 @@ const { saveDraft, saveThreads, loadDrafts, loadHistory } = await import('../sto
 const { insertCertification } = await import('../db/certifications.js');
 const { upsertAccounts } = await import('../db/accounts.js');
 const { getPool, closePool } = await import('../db.js');
+const { config } = await import('../config.js');
 await upsertAccounts(getPool(), [{ handle: 'stub_account', role: 'support', subreddits: ['wordpress'], dailyCeiling: 2 }], 'test-machine');
 
 /* Close the database first: on Windows an open file keeps rmSync from removing the folder (#30). */
@@ -215,4 +218,24 @@ test('the first decision refuses before the read, and the final check is never r
   assert.equal(refused[0]!.data?.before, undefined);
   assert.equal(refused[0]!.data?.why, 'REDDIT bar: r/wordpress waits for karma 10 before posting unattended; the posting account has 1');
   assert.equal(await status('d_rfr_first'), 'pending');
+});
+
+test('an unattended reply is submitted with the sanctioned AI-provenance line appended', async () => {
+  await seed('d_rfr_aidisc', 'c30000000006');
+  script.gates = [gates(), gates()];
+  script.karma = [50, 50, 50];
+  assert.equal(await run('d_rfr_aidisc'), 0);
+  assert.equal(calls.publish, 1);
+  assert.equal(await status('d_rfr_aidisc'), 'published');
+  /* The body that reached publishComment carries the label, at the end, exactly once. */
+  const body = submitted[0]!;
+  assert.ok(body.includes(config.aiDisclosureLine), `AI label missing from the submitted body: ${body}`);
+  assert.ok(body.trimEnd().endsWith(config.aiDisclosureLine), 'the label is the last thing in the reply');
+  assert.equal(body.split(config.aiDisclosureLine).length - 1, 1, 'the label appears exactly once');
+  /* The label states only what is true of an auto post: no claim of human review. */
+  assert.ok(!/reviewed by a person/i.test(config.aiDisclosureLine), 'auto posts get no human-review claim');
+  /* The stored draft and the publish.attempt row record what was actually sent. */
+  const attempt = await rows('d_rfr_aidisc', 'publish.attempt');
+  assert.equal(attempt.length, 1);
+  assert.ok(String(attempt[0]!.data?.body ?? '').includes(config.aiDisclosureLine));
 });
