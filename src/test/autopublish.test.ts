@@ -113,6 +113,14 @@ test('the boot line names the bar this install actually runs, not CERTIFIED ever
   for (const bar of ['CERTIFIED', 'ESCALATE', 'REDDIT', 'ANY'] as const) {
     assert.match(publishBarSummary(bar), /no gate finding of any kind/, `${bar} must still say advisories refuse`);
   }
+  /* PR #112 verifier, 2 Dec: under ESCALATE (and REDDIT) a warmup is not held by the four
+     contribution-only advisories, so a line saying "no gate finding of any kind" was untrue. */
+  for (const bar of ['ESCALATE', 'REDDIT'] as const) {
+    assert.match(publishBarSummary(bar), /except a warmup comment that passes the warming rules, which is not held by quality:too-short, triage, not-a-question or priority/, bar);
+  }
+  for (const bar of ['CERTIFIED', 'ANY'] as const) {
+    assert.doesNotMatch(publishBarSummary(bar), /warmup/, bar);
+  }
 
   const saved = process.env.REDBOT_PUBLISH_MIN_VERDICT;
   try {
