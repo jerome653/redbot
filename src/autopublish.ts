@@ -219,7 +219,7 @@ const WARMUP_WAIVABLE: ReadonlySet<string> = new Set(['no-claims']);
  *   priority           that same engine's score floor, so it has nothing to say about a warmup
  *   not-a-question     contributions answer questions; a warming comment is ordinary
  *                      participation, on any young, lightly-answered thread
- * Waived under REDDIT for an eligible warmup body only. Every other advisory still refuses.
+ * Waived under REDDIT or ESCALATE for an eligible warmup body only. Every other advisory still refuses.
  */
 export const WARMUP_WAIVABLE_ADVISORIES: ReadonlySet<string> = new Set(['quality:too-short', 'triage', 'not-a-question', 'priority']);
 
@@ -337,7 +337,11 @@ export function unattendedPublishDecision(input: UnattendedInput): UnattendedDec
    * verdict, once. Every OTHER advisory — duplicate, locked, archived, warming, window, health —
    * still refuses, because each is a live fact about the thread that nothing here has judged.
    */
-  const warmupWaiver = bar === 'REDDIT' && warmupEligible(input.warmupBody);
+  /* REDDIT and ESCALATE both: the 2026-11-05 drop-in moved production REDDIT -> ESCALATE, and with
+     the waiver keyed to REDDIT alone every warmup that cleared the verdict (7 CERTIFIED + 18 ESCALATE,
+     18-26 Nov) was refused on these contribution-only advisories. ESCALATE's verdict bar is the
+     stricter of the two, so the same waiver is no looser there. CERTIFIED and ANY are untouched. */
+  const warmupWaiver = (bar === 'REDDIT' || bar === 'ESCALATE') && warmupEligible(input.warmupBody);
   const unread = input.gates.advisories.filter((b) =>
     b.gate !== 'certification' && !(warmupWaiver && WARMUP_WAIVABLE_ADVISORIES.has(b.gate)));
   if (unread.length) {
