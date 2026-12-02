@@ -118,7 +118,9 @@ export async function post(subreddit: string | undefined, opts?: PostOpts): Prom
     }
 
     /* ---------- 3. the same content rules a reply gets ---------- */
-    const lint = lintDraft(`${title}\n\n${body}`);
+    /* The title and body are the person's own (header above): the org may be named, with the
+       disclosure line, which the linter requires instead of refusing every mention. */
+    const lint = lintDraft(`${title}\n\n${body}`, { personWritten: true });
     for (const issue of lint.issues) say.fail(`  [linter] ${issue}`);
     if (stage.warming) {
       const w = checkWarmingComment(body || title);

@@ -40,6 +40,47 @@ test('a disclosure line does NOT rescue a generated brand mention', () => {
   assert.equal(r.hasDisclosure, true);
 });
 
+/* 2026-12-02 (Jerome: "2 under sgen"): a POST a person wrote and typed SEND for may name SGEN —
+   with the disclosure line, which is the position this file's header already states for a
+   human-added mention. Generated text (every caller that does not say otherwise) is unchanged. */
+test('a person-written post may name SGEN WITH the disclosure line', () => {
+  const body = `${GOOD}
+
+Full write-up: https://www.sgen.com/blog/example
+
+${config.brand.disclosureLine}`;
+  const r = lintDraft(body, { personWritten: true });
+  assert.equal(r.ok, true, r.issues.join('; '));
+  assert.equal(r.mentionsBrand, true);
+});
+
+test('a person-written post naming SGEN WITHOUT the disclosure line is refused', () => {
+  const r = lintDraft(`${GOOD}
+
+SGEN handles this differently.`, { personWritten: true });
+  assert.equal(r.ok, false);
+  assert.ok(r.issues.some((i) => /without the disclosure line/i.test(i)), r.issues.join('; '));
+});
+
+test('personWritten relaxes ONLY the brand rule — every other check still runs', () => {
+  const r = lintDraft(`${GOOD}
+
+SGEN offers a free trial.
+
+${config.brand.disclosureLine}`, { personWritten: true });
+  assert.equal(r.ok, false, 'sales language still refuses');
+});
+
+test('an explicit personWritten:false behaves exactly like a generated reply', () => {
+  const r = lintDraft(`${GOOD}
+
+SGEN handles this.
+
+${config.brand.disclosureLine}`, { personWritten: false });
+  assert.equal(r.ok, false);
+  assert.ok(r.issues.some((i) => /must not mention/i.test(i)));
+});
+
 test('the domain form is caught too', () => {
   const r = lintDraft(`${GOOD}\n\nHave a look at sgen.com for this.`);
   assert.equal(r.ok, false);
