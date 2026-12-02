@@ -29,8 +29,23 @@ import {
   type ActionResult, type VoteDirection
 } from './reddit/actions.js';
 import type { Job } from './jobs.js';
+import { lintDraft } from './disclosure.js';
 
 const arg = (job: Job, key: string): string => String(job.args?.[key] ?? '').trim();
+
+/**
+ * The lint a queued post must pass, the same one `redbot post` applies (src/commands/post.ts):
+ * title and body together, as person-written text, so SGEN may appear only with the disclosure
+ * line. Returns the refusal, or undefined when it passes. The `post` runner called submitPost
+ * with no lint at all, and the scheduler runs PUBLISH_KINDS unattended once
+ * REDBOT_AUTO_PUBLISH=1 (found by the PR #114 verifier, 2 Dec 2026).
+ */
+export function postJobLintRefusal(title: string, body: string): string | undefined {
+  const lint = lintDraft(`${title}
+
+${body}`, { personWritten: true });
+  return lint.ok ? undefined : lint.issues.join('; ');
+}
 
 /** A non-zero exit from a command is a failed job; the scheduler turns a throw into that. */
 function assertExit(code: number, what: string): void {
@@ -230,6 +245,8 @@ export function registerAllRunners(): void {
     const title = arg(job, 'title');
     const body = arg(job, 'body');
     if (!subreddit || !title) throw new Error('a post job needs a subreddit and a title');
+    const refusal = postJobLintRefusal(title, body);
+    if (refusal) throw new Error(`post refused by the linter: ${refusal}`);
     await withPage(job, (page) => submitPost(page, { subreddit, title, body }));
   });
 }
