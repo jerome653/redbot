@@ -157,10 +157,13 @@ export function publishBar(): VerdictBar {
  */
 export function publishBarSummary(bar: VerdictBar = publishBar()): string {
   const gates = 'with no gate finding of any kind.';
-  if (bar === 'ESCALATE') return `on a CERTIFIED or ESCALATE verdict ${gates}`;
+  /* The warmup waiver (unattendedPublishDecision) applies under REDDIT and ESCALATE only, so only
+     those two lines name it; read from the same set the decision reads. */
+  const warmup = `, except a warmup comment that passes the warming rules, which is not held by ${[...WARMUP_WAIVABLE_ADVISORIES].join(', ').replace(/, ([^,]*)$/, ' or $1')}`;
+  if (bar === 'ESCALATE') return `on a CERTIFIED or ESCALATE verdict ${gates.slice(0, -1)}${warmup}.`;
   if (bar === 'REDDIT') {
     return `on any verdict, REJECT included, whose certification names only warning rules (${[...SOFT_RULES].join(', ')}), ` +
-      `${gates.slice(0, -1)} (REDBOT_PUBLISH_MIN_VERDICT=REDDIT); ` +
+      `${gates.slice(0, -1)}${warmup} (REDBOT_PUBLISH_MIN_VERDICT=REDDIT); ` +
       `${[...KARMA_FLOOR_SUBS].map((s) => `r/${s}`).join(', ')} waits for karma ${policy.cautionKarmaBelow.value}.`;
   }
   if (bar === 'ANY') return `on ANY verdict, claims proven false included (REDBOT_PUBLISH_MIN_VERDICT=ANY), ${gates}`;
