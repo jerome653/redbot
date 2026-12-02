@@ -20,7 +20,7 @@ Run wp cache flush and watch whether the query count in Query Monitor drops. If 
 the drop-in is not wired up and everything downstream is guesswork.`;
 
 const job = (args: Record<string, string>): Job => ({
-  id: 'j1', account: 'tester', kind: 'post', args, state: 'running', attempts: 0,
+  id: 'j1', account: 'no-such-account-post-job-lint-test', kind: 'post', args, state: 'running', attempts: 0,
   createdAt: '2026-12-02T00:00:00Z', updatedAt: '2026-12-02T00:00:00Z'
 } as unknown as Job);
 
@@ -36,10 +36,16 @@ test('a post naming SGEN without the disclosure line is refused', () => {
   assert.match(postJobLintRefusal('Object caching', `${BODY}\n\nSGEN does this.`) ?? '', /disclosure line/);
 });
 
+test('the title is linted too: SGEN only in the title, no disclosure line, is refused', () => {
+  assert.match(postJobLintRefusal('Why SGEN fixed my cache', BODY) ?? '', /disclosure line/);
+});
+
 test('sales language in a post job is refused', () => {
   assert.ok(postJobLintRefusal('Try it', `${BODY}\n\nYou should try builderthing.com — they offer a free trial.`));
 });
 
+/* The job's account does not exist, so even if the lint were removed this test could never reach
+   a real browser or post anything: the runner would fail on the account instead. */
 test('the post runner refuses a failing post before it looks for a browser', async () => {
   clearRunners();
   registerAllRunners();
