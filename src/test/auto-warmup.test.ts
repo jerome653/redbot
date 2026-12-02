@@ -17,7 +17,7 @@ import type { GateResult } from '../gates.js';
 import { assessQuality } from '../quality.js';
 import { warmupStep, autoWarmupEnabled, type WarmupStepDeps } from '../commands/auto.js';
 import { warmingCandidates } from '../commands/warmup.js';
-import { unattendedPublishDecision, certificationOnlyRefusal } from '../autopublish.js';
+import { unattendedPublishDecision, certificationOnlyRefusal, publishBarSummary } from '../autopublish.js';
 import { isWarmupDraftId } from '../warming.js';
 
 /* ---- the step ----------------------------------------------------------------------------- */
@@ -203,10 +203,11 @@ test('REDDIT: a warmup draft still obeys the floor, the gates and every advisory
   assert.match(adv.why, /warming:spacing/);
 });
 
-test('CERTIFIED and ESCALATE bars are unchanged: a no-claims REJECT does not publish, warmup or not', () => {
-  for (const bar of ['CERTIFIED', 'ESCALATE']) {
-    const d = underBar(bar, () => unattendedPublishDecision({ ...noClaims, warmupBody: GOOD }));
-    assert.equal(d.publish, false, bar);
+test('CERTIFIED bar is unchanged: a no-claims REJECT does not publish, warmup or not (the waiver is ESCALATE/REDDIT only)', () => {
+  for (const warmupBody of [GOOD, undefined, null]) {
+    const d = underBar('CERTIFIED', () => unattendedPublishDecision({ ...noClaims, warmupBody }));
+    assert.equal(d.publish, false, String(warmupBody));
+    assert.match(d.why, /requires CERTIFIED to publish unattended/);
   }
 });
 
@@ -241,4 +242,80 @@ test('under the floor, a sub floored by removals is skipped for warmup like the 
   assert.deepEqual(warmingCandidates(ts, new Set(), NOW, 1, floored).map((r) => r.t.id), ['c']);
   assert.deepEqual(warmingCandidates(ts, new Set(), NOW, 10, floored).map((r) => r.t.id), ['d', 'a', 'b', 'c'],
     'at the karma floor the removal floor no longer applies, exactly as the publish gate');
+});
+
+/* ---- ESCALATE: the same warmup waiver REDDIT has (PR fix/argus-calibration, 2026-12-02) ------
+   The 2026-11-05 drop-in moved production REDDIT -> ESCALATE, but certificationOnlyRefusal refused a
+   REJECT at the clearsBar check under ESCALATE BEFORE any warmup logic ran, so a warmup that cleared
+   under REDDIT was refused under ESCALATE. ESCALATE now gives a warmup REJECT the same rule-filtered
+   second chance, judged by the identical code (certRuleBar) REDDIT runs. */
+
+test('ESCALATE: a warmup REJECT held only by no-claims publishes, like REDDIT', () => {
+  const d = underBar('ESCALATE', () => unattendedPublishDecision({ ...noClaims, warmupBody: GOOD }));
+  assert.equal(d.publish, true, d.why);
+  assert.match(d.why, /waived: no-claims/);
+  assert.match(d.why, /clears the ESCALATE bar/);
+  assert.equal('refuse' in underBar('ESCALATE', () => certificationOnlyRefusal({ ...noClaims, warmupBody: GOOD })), false,
+    'the early (before-page) refusal agrees');
+});
+
+test('ESCALATE: a warmup REJECT held only by soft rules + no-claims publishes', () => {
+  const rules = ['no-claims', 'overconfident-language', 'low-confidence-as-fact'];
+  const d = underBar('ESCALATE', () => unattendedPublishDecision({
+    ...noClaims, warmupBody: GOOD, latestCert: { verdict: 'REJECT', certifiedAt: TS, rules }
+  }));
+  assert.equal(d.publish, true, d.why);
+  assert.match(d.why, /waived: no-claims, overconfident-language, low-confidence-as-fact/);
+});
+
+test('ESCALATE: a warmup REJECT with a hard rule beside no-claims still refuses, naming it', () => {
+  const d = underBar('ESCALATE', () => unattendedPublishDecision({
+    ...noClaims, warmupBody: GOOD, latestCert: { verdict: 'REJECT', certifiedAt: TS, rules: ['no-claims', 'fatal-contradiction'] }
+  }));
+  assert.equal(d.publish, false);
+  assert.match(d.why, /ESCALATE bar: certification REJECT carries blocking rule\(s\): fatal-contradiction/);
+});
+
+test('ESCALATE: a NON-warmup body (fails the warming rules or linter) + REJECT no-claims still refuses', () => {
+  for (const body of [undefined, null, 'Too short to help.',
+    'Check out my plugin, it fixed my cache issue after a host migration for me and a lot of others.']) {
+    const d = underBar('ESCALATE', () => unattendedPublishDecision({ ...noClaims, warmupBody: body }));
+    assert.equal(d.publish, false, String(body));
+    assert.match(d.why, /requires ESCALATE to publish unattended/);
+  }
+});
+
+test('ESCALATE: a warmup REJECT whose latest cert row is a different run is not waived', () => {
+  const verdictMismatch = underBar('ESCALATE', () => unattendedPublishDecision({
+    ...noClaims, warmupBody: GOOD, certVerdict: 'REJECT', latestCert: { verdict: 'ESCALATE', certifiedAt: TS, rules: ['no-claims'] }
+  }));
+  assert.equal(verdictMismatch.publish, false);
+  assert.match(verdictMismatch.why, /ESCALATE bar: the draft row says REJECT, the latest certification says ESCALATE/);
+  const atMismatch = underBar('ESCALATE', () => unattendedPublishDecision({
+    ...noClaims, warmupBody: GOOD, latestCert: { verdict: 'REJECT', certifiedAt: '2026-10-19T02:00:00.000Z', rules: ['no-claims'] }
+  }));
+  assert.equal(atMismatch.publish, false);
+  assert.match(atMismatch.why, /ESCALATE bar: the draft was certified at .* the latest certification row at/);
+  const noRow = underBar('ESCALATE', () => unattendedPublishDecision({ ...noClaims, warmupBody: GOOD, latestCert: null }));
+  assert.equal(noRow.publish, false);
+  assert.match(noRow.why, /ESCALATE bar: no certification row/);
+});
+
+test('ESCALATE regression: CERTIFIED and ESCALATE verdicts publish and are not rule-filtered', () => {
+  const certified = underBar('ESCALATE', () => unattendedPublishDecision({
+    ...noClaims, certVerdict: 'CERTIFIED', warmupBody: GOOD, latestCert: null
+  }));
+  assert.equal(certified.publish, true, certified.why);
+  assert.match(certified.why, /clears the ESCALATE bar/);
+  const escalate = underBar('ESCALATE', () => unattendedPublishDecision({
+    ...noClaims, certVerdict: 'ESCALATE', warmupBody: GOOD, latestCert: null
+  }));
+  assert.equal(escalate.publish, true, escalate.why);
+});
+
+test('the boot line under ESCALATE names the warmup verdict waiver, not only the advisory one', () => {
+  const str = publishBarSummary('ESCALATE');
+  assert.match(str, /on a CERTIFIED or ESCALATE verdict/);
+  assert.match(str, /warmup comment whose REJECT names only warning rules/);
+  assert.match(str, /no-claims/);
 });
