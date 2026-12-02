@@ -1,11 +1,15 @@
 /**
- * The daily disclosed SGEN post (tools/sgen-posts/sgen-post.mjs). Jerome, 2 Dec 2026:
- * "approve- build the automation - it starts now". The pure parts are tested here; the network
- * and the console call are thin wrappers around them.
+ * The daily disclosed SGEN post (tools/sgen-posts/sgen-post.mjs). The pure parts are tested
+ * here; the network and the console call are thin wrappers around them.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { articleUrls, buildPost, pickNext, postedToday, inHours } from './sgen-post.mjs';
+import { mkdtempSync, utimesSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  articleUrls, buildPost, pickNext, postedToday, inHours, holdReason, sendOutcome, takeLock
+} from './sgen-post.mjs';
 import { postJobLintRefusal } from '../../dist/runners.js';
 import { config } from '../../dist/config.js';
 
@@ -65,6 +69,45 @@ test('postedToday counts posts and attempts on the Manila day only', () => {
   assert.equal(postedToday(ledger, 'acct', new Date('2026-12-02T15:59:00Z')), true);   // 23:59 Manila 2 Dec
   assert.equal(postedToday(ledger, 'acct', new Date('2026-12-02T16:01:00Z')), false);  // 00:01 Manila 3 Dec
   assert.equal(postedToday(ledger, 'nobody', new Date('2026-12-02T04:00:00Z')), false);
+});
+
+test('postedToday counts attempting and failed entries, not skipped-lint ones', () => {
+  const at = '2026-12-02T03:00:00Z';
+  const now = new Date('2026-12-02T04:00:00Z');
+  for (const status of ['attempting', 'failed', 'unknown']) {
+    assert.equal(postedToday({ posts: [{ url: 'a', account: 'acct', status, at }] }, 'acct', now), true, status);
+  }
+  assert.equal(postedToday({ posts: [{ url: 'a', account: 'acct', status: 'skipped-lint', at }] }, 'acct', now), false);
+});
+
+const noBrake = () => null;
+test('holdReason: removal brake, then any verdict that may not publish', () => {
+  assert.equal(holdReason({ state: 'Caution', mayPublish: true, reasons: [] }, noBrake), null);
+  assert.match(holdReason({ state: 'Healthy', mayPublish: true, reasons: [] }, () => 'cooling off'), /cooling off/);
+  assert.match(holdReason({ state: 'Cooldown', mayPublish: false, reasons: ['rate-limited'] }, noBrake), /Cooldown: rate-limited/);
+});
+
+test('sendOutcome: only an answer with neither code nor output is not-started', () => {
+  assert.equal(sendOutcome({ ok: false, error: '"x" is still running' }).status, 'not-started');
+  const posted = sendOutcome({ ok: true, code: 0, output: '  OK  Posted — https://www.reddit.com/r/sgencms/comments/abc/t/\n' });
+  assert.deepEqual(posted, { status: 'posted', permalink: 'https://www.reddit.com/r/sgencms/comments/abc/t/' });
+  assert.equal(sendOutcome({ ok: false, code: null, output: 'Posted — https://www.reddit.com/r/x/comments/1/' }).status, 'failed', 'killed after posting: never retried');
+  assert.equal(sendOutcome({ ok: false, code: 1, output: 'refused' }).status, 'failed');
+  assert.equal(sendOutcome({ ok: true, code: 0, output: 'no link printed' }).status, 'failed');
+  assert.equal(sendOutcome({ transport: 'The operation was aborted due to timeout' }).status, 'unknown');
+  assert.equal(sendOutcome(undefined).status, 'unknown');
+});
+
+test('takeLock: exclusive while held, free after release, taken over when stale', () => {
+  const p = join(mkdtempSync(join(tmpdir(), 'sgen-lock-')), 'l');
+  const release = takeLock(p);
+  assert.ok(release);
+  assert.equal(takeLock(p), null, 'a second run is refused');
+  release();
+  const again = takeLock(p);
+  assert.ok(again, 'free after release');
+  utimesSync(p, new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000));
+  assert.ok(takeLock(p), 'an hour-old lock is stale and taken over');
 });
 
 test('inHours: the Manila posting window', () => {
