@@ -178,7 +178,17 @@ function firstMatch(list: RegExp[], body: string): boolean {
   return list.some((re) => re.test(body));
 }
 
-export function lintDraft(body: string): LintResult {
+export interface LintOptions {
+  /**
+   * The text was written by a PERSON who then typed SEND for it (src/commands/post.ts), not
+   * generated. Only then may it name the org, and only with `brand.disclosureLine` — the
+   * human-added-mention rule in this file's header. Every generated path omits this, so for them
+   * `forbidMention` still rejects any mention, disclosure line or not. Nothing else is relaxed.
+   */
+  personWritten?: boolean;
+}
+
+export function lintDraft(body: string, opts?: LintOptions): LintResult {
   const issues: string[] = [];
   const mentionsBrand = BRAND.test(body);
   const hasDisclosure = body.includes(config.brand.disclosureLine);
@@ -193,7 +203,7 @@ export function lintDraft(body: string): LintResult {
   const scan = body.split(config.aiDisclosureLine).join(' ');
 
   if (mentionsBrand) {
-    if (config.brand.forbidMention) {
+    if (config.brand.forbidMention && opts?.personWritten !== true) {
       issues.push(`names ${org} — generated replies must not mention the operator's employer at all`);
     } else if (!hasDisclosure) {
       issues.push(`mentions ${org} without the disclosure line: "${config.brand.disclosureLine}"`);
