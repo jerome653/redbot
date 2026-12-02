@@ -1,0 +1,74 @@
+/**
+ * The daily disclosed SGEN post (tools/sgen-posts/sgen-post.mjs). Jerome, 2 Dec 2026:
+ * "approve- build the automation - it starts now". The pure parts are tested here; the network
+ * and the console call are thin wrappers around them.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { articleUrls, buildPost, pickNext, postedToday, inHours } from './sgen-post.mjs';
+import { postJobLintRefusal } from '../../dist/runners.js';
+import { config } from '../../dist/config.js';
+
+const INDEX = `<nav><a href="https://sgen.com/blog/nav-link">x</a></nav>
+<a href="https://sgen.com/blog/first-post">a</a><a href="/blog/second-post">b</a>
+<a href="https://sgen.com/blog/first-post">dup</a><a href="https://sgen.com/blog?page=2">p</a>
+<a href="https://sgen.com/pricing">no</a>`;
+
+const P1 = 'Website migration SEO is the work of carrying your search rankings across when your site moves to a new platform. Rankings survive a move when URLs, redirects and metadata are handled deliberately.';
+const P2 = 'Permanent losses are almost always caused by preventable things &mdash; missing redirects, pages nobody inventoried, a staging site left visible to search engines&nbsp;at launch.';
+const ARTICLE = `<html><head><title>Website Migration SEO | SGEN</title><script>var x="<p>not this</p>"</script></head>
+<body><nav><p>Home Pricing Blog and a long enough nav paragraph that must never be picked up as body text here.</p></nav>
+<h1>Website Migration SEO: A Guide for <em>Small</em> Businesses</h1><p>short</p><p>${P1}</p><p>${P2}</p>
+<p>${'A third paragraph that is long enough to count but should push past the budget. '.repeat(12)}</p>
+<footer><p>Copyright SGEN and a footer paragraph long enough to be mistaken for body text if not stripped.</p></footer></body></html>`;
+
+test('articleUrls: article links only, absolute, de-duplicated, page order, nav included', () => {
+  assert.deepEqual(articleUrls(INDEX), [
+    'https://sgen.com/blog/nav-link', 'https://sgen.com/blog/first-post', 'https://sgen.com/blog/second-post'
+  ]);
+});
+
+test('buildPost: title from h1, body from the article intro, link and disclosure line', () => {
+  const p = buildPost(ARTICLE, 'https://sgen.com/blog/website-migration-seo-guide');
+  assert.equal(p.title, 'Website Migration SEO: A Guide for Small Businesses');
+  assert.ok(p.body.startsWith('Website migration SEO is the work'), p.body);
+  assert.ok(p.body.includes('Permanent losses are almost always caused'), 'second paragraph kept');
+  assert.ok(!/not this|Home Pricing|Copyright/.test(p.body), 'script, nav and footer stripped');
+  assert.ok(!/&mdash;|&nbsp;|\u2014/.test(p.body), 'entities decoded and clause dashes removed');
+  assert.ok(p.body.includes('https://sgen.com/blog/website-migration-seo-guide'));
+  assert.ok(p.body.trimEnd().endsWith(config.brand.disclosureLine));
+  assert.ok(p.body.length <= 1300, `body is bounded (${p.body.length})`);
+});
+
+test('buildPost output passes the same lint a queued post must pass', () => {
+  const p = buildPost(ARTICLE, 'https://sgen.com/blog/website-migration-seo-guide');
+  assert.equal(postJobLintRefusal(p.title, p.body), undefined);
+});
+
+test('buildPost refuses a page with no h1 or no usable paragraph', () => {
+  assert.ok(buildPost('<p>' + 'x'.repeat(200) + '</p>', 'u').error);
+  assert.ok(buildPost('<h1>T</h1><p>tiny</p>', 'u').error);
+});
+
+test('pickNext: first article not already in the ledger, in any state', () => {
+  const urls = ['a', 'b', 'c'];
+  assert.equal(pickNext(urls, { posts: [{ url: 'a', status: 'posted' }, { url: 'b', status: 'skipped-lint' }] }), 'c');
+  assert.equal(pickNext(urls, { posts: urls.map((url) => ({ url, status: 'posted' })) }), null);
+  assert.equal(pickNext(urls, { posts: [] }), 'a');
+});
+
+test('postedToday counts posts and attempts on the Manila day only', () => {
+  const ledger = { posts: [
+    { url: 'a', account: 'acct', status: 'posted', at: '2026-12-02T03:00:00Z' },
+    { url: 'b', account: 'other', status: 'posted', at: '2026-12-02T03:00:00Z' }
+  ] };
+  assert.equal(postedToday(ledger, 'acct', new Date('2026-12-02T15:59:00Z')), true);   // 23:59 Manila 2 Dec
+  assert.equal(postedToday(ledger, 'acct', new Date('2026-12-02T16:01:00Z')), false);  // 00:01 Manila 3 Dec
+  assert.equal(postedToday(ledger, 'nobody', new Date('2026-12-02T04:00:00Z')), false);
+});
+
+test('inHours: the Manila posting window', () => {
+  assert.equal(inHours('21-24', new Date('2026-12-02T13:30:00Z')), true);   // 21:30 Manila
+  assert.equal(inHours('21-24', new Date('2026-12-02T12:59:00Z')), false);  // 20:59 Manila
+  assert.equal(inHours('21-24', new Date('2026-12-02T15:59:00Z')), true);   // 23:59 Manila
+});

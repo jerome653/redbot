@@ -1,0 +1,21 @@
+# One disclosed SGEN post a day to r/sgencms (tools/sgen-posts/sgen-post.mjs).
+# Install: copy this and redbot-sgen-post.timer to /etc/systemd/system/, then
+#   systemctl daemon-reload && systemctl enable --now redbot-sgen-post.timer
+# Stop it: systemctl disable --now redbot-sgen-post.timer
+[Unit]
+Description=RedBot daily disclosed SGEN post to r/sgencms
+After=redbot.service
+Requires=redbot.service
+
+[Service]
+Type=oneshot
+User=samui
+WorkingDirectory=/srv/projects/redbot
+Environment=HOME=/home/samui
+Environment=PATH=/opt/node24/bin:/usr/bin:/bin
+# Who may post as SGEN, in order. An account at ceiling 0, held by health, or already posted
+# today is skipped. Jerome, 2 Dec 2026: "2 under sgen".
+Environment=SGEN_POST_ACCOUNTS=ethanwebspace14,joshanweb
+Environment=SGEN_POST_HOURS=21-24
+ExecStart=/opt/node24/bin/node tools/sgen-posts/sgen-post.mjs
+TimeoutStartSec=1200

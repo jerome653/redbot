@@ -1,0 +1,12 @@
+# Hourly; the script itself posts only inside SGEN_POST_HOURS (Asia/Manila) and at most once a
+# day per account, so the extra runs are retries for a busy console, not extra posts.
+[Unit]
+Description=Hourly check for the daily disclosed SGEN post
+
+[Timer]
+OnCalendar=*-*-* *:07:00
+RandomizedDelaySec=600
+Persistent=false
+
+[Install]
+WantedBy=timers.target
