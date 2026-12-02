@@ -12,7 +12,8 @@ import { collectRun } from '../reddit/collect-run.js';
 import { sel } from '../reddit/selectors.js';
 import { config } from '../config.js';
 import { sleep } from '../pacing.js';
-import { saveThreads } from '../store.js';
+import { saveThreads, collectedRedditFreshness } from '../store.js';
+import { redditPostId } from '../reddit/permalink.js';
 import { record, say } from '../log.js';
 import { THROTTLED } from '../exit-codes.js';
 import { backoffMs, looksThrottled } from '../throttle.js';
@@ -37,6 +38,18 @@ import { backoffMs, looksThrottled } from '../throttle.js';
  * else on record (#33): the page had no community feed and the generic site title, which a
  * private, banned or misspelled community gives. The page title is kept so the row says which.
  */
+/**
+ * How old a collected thread may be before `read` will re-open it. `config.limits.threadRefreshMinutes`
+ * is the default; REDBOT_REREAD_AFTER_MINUTES overrides it (read at the call site, like
+ * `collectEveryMinutes`, rather than baked into the frozen config literal). A non-numeric or
+ * negative value falls back to the config default.
+ */
+export function refreshMinutes(env: Record<string, string | undefined> = process.env): number {
+  const raw = env.REDBOT_REREAD_AFTER_MINUTES;
+  const n = raw === undefined ? NaN : Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : config.limits.threadRefreshMinutes;
+}
+
 export async function noteEmptyRead(page: { title(): Promise<string> }, name: string): Promise<void> {
   const title = await page.title().catch(() => '');
   await record('selector.miss', `no post links found on r/${name}`, { subreddit: name, selectors: 'sel.feedScope', title });
@@ -111,8 +124,29 @@ export async function read(subreddit: string | undefined, limit?: number, sort?:
     say.step(`Found ${links.length} post links.`);
     if (links.length === 0) await noteEmptyRead(s.page, name);
 
+    /* Skip a listing link whose thread is already in the corpus and still fresh, BEFORE opening
+       its page. This loop is the highest-request path in the product; a year of corpus made
+       "15 links, 1 new" the normal case, so 14 of every 15 opens were re-reads that spent the
+       whole cycle before it could draft or publish (measured on cardinal 2026-12-02). A known
+       thread is re-opened once it is older than `threadRefreshMinutes`, so comment and score
+       growth is not frozen; a link with no `/comments/<id>/` id is opened, failing safe toward
+       collecting. */
+    const freshness = await collectedRedditFreshness();
+    const refreshMs = Math.max(0, refreshMinutes()) * 60_000;
+    const now = Date.now();
+    const links2 = links.filter((l) => {
+      const id = redditPostId(l);
+      if (!id) return true;
+      const seen = freshness.get(id);
+      return seen === undefined || now - seen >= refreshMs;
+    });
+    const skippedFresh = links.length - links2.length;
+    if (skippedFresh > 0) {
+      say.step(`  ${skippedFresh} already collected and fresh — opening ${links2.length} of ${links.length}.`);
+    }
+
     /* The loop lives in reddit/collect-run.ts, which is where a 429 stopped being a skip. */
-    const out = await collectRun(links, {
+    const out = await collectRun(links2, {
       fetch: (link) => collectThread(s.page, link, 'read'),
       rateLimited: () => isRateLimited(s.page),
       onRateLimit: (link, hit) => record('ratelimit', `429 while collecting r/${name}`, {

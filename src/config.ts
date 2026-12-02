@@ -540,7 +540,20 @@ export const config = {
 
   limits: {
     maxThreadsPerRead: 15,
-    maxCommentsPerThread: 30
+    maxCommentsPerThread: 30,
+    /**
+     * How long a thread already in the corpus is considered fresh enough that `read` will NOT
+     * re-open its page. Inside the window the listing link is skipped; past it the thread is
+     * re-collected so comment and score growth is not frozen. Default 4 h — warming targets
+     * threads under 2 h (src/commands/read.ts header), which are new and so never skipped, and the
+     * publish gate treats a thread over 72 h as a footprint, so a 4 h refusal to re-read loses
+     * nothing a reply could use. Override: REDBOT_REREAD_AFTER_MINUTES.
+     *
+     * Measured 2026-12-02 on cardinal: a cycle opened 15 listing links to find 1 new thread and
+     * spent 40+ minutes collecting before it could draft or publish — 14 of every 15 opens were
+     * re-reads of threads already held.
+     */
+    threadRefreshMinutes: 240
   }
 };
 

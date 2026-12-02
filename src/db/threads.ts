@@ -9,6 +9,7 @@
  */
 import type { Db } from '../db.js';
 import type { Thread, Comment } from '../types.js';
+import { redditPostId } from '../reddit/permalink.js';
 
 interface ThreadRow {
   id: string;
@@ -98,6 +99,32 @@ export async function upsertThreads(db: Db, threads: Thread[]): Promise<number> 
 export async function countThreadsInDb(db: Db): Promise<number> {
   const r = await db.query<{ n: number }>('SELECT count(*) AS n FROM threads');
   return Number(r.rows[0]?.n ?? 0);
+}
+
+/**
+ * Reddit post id -> the most recent `collected_at` for it, in epoch ms, for every thread in the
+ * corpus. Two columns, no comment rows, no JSON deserialisation: the cost profile of
+ * `countThreadsInDb`, not `loadThreadsFromDb` (which is 2,044 ms / 366 MB at a year — see above).
+ *
+ * `read` uses this to skip a listing link whose thread is already collected and still fresh,
+ * instead of opening its page again. Keyed on the `/comments/<id>/` id (src/reddit/permalink.ts),
+ * not `threadId()`, because the listing href and the stored permalink hash differently; the
+ * `/comments/` id is the one key that survives the open.
+ */
+export async function collectedRedditFreshnessInDb(db: Db): Promise<Map<string, number>> {
+  const r = await db.query<{ permalink: string; collected_at: string | Date }>(
+    'SELECT permalink, collected_at FROM threads'
+  );
+  const fresh = new Map<string, number>();
+  for (const row of r.rows) {
+    const id = redditPostId(row.permalink);
+    if (!id) continue;
+    const ms = row.collected_at instanceof Date ? row.collected_at.getTime() : Date.parse(String(row.collected_at));
+    if (Number.isNaN(ms)) continue;
+    const prev = fresh.get(id);
+    if (prev === undefined || ms > prev) fresh.set(id, ms);
+  }
+  return fresh;
 }
 
 /**
