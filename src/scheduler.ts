@@ -47,6 +47,11 @@ export function registeredKinds(): JobKind[] {
   return [...runners.keys()].sort();
 }
 
+/** Test seam: the runner registered for a kind, so a test can drive it without a pass. */
+export function runnerFor(kind: JobKind): JobRunner | undefined {
+  return runners.get(kind);
+}
+
 /** Test seam. Registration is process-global, so a test that adds one must be able to undo it. */
 export function clearRunners(): void {
   runners.clear();
