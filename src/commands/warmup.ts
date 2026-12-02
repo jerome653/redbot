@@ -65,7 +65,7 @@ import { removalPermalinksSince } from '../db/summary.js';
 import { getPool } from '../db.js';
 import { counters } from '../health.js';
 import { assessQuality } from '../quality.js';
-import type { Draft, Thread } from '../types.js';
+import type { Draft, Thread, HistoryEntry } from '../types.js';
 import { NOTHING_TO_DO, FAILED } from '../exit-codes.js';
 
 /** Model calls per warmup: the draft plus one rewrite after a warming-rule refusal. */
@@ -110,6 +110,27 @@ async function minutesSinceLastPublish(account: string): Promise<number | null> 
  * filtered by the subreddit, and the unattended publish refuses it anyway (src/autopublish.ts
  * redditPlacement) — so drafting one spends a model call on a comment that cannot be seen.
  */
+/**
+ * Threads whose warmup was declined by the model or refused by the gate within `hours`.
+ *
+ * A declined or refused warmup leaves no draft, and `warmupDraft` excluded only threads with a
+ * draft, so the top-ranked thread came back every turn. Measured on cardinal 2 Dec 2026: six
+ * turns, six accounts, one thread (4f3ffbb21a31), nothing published. Skipping it for a day lets
+ * the next candidate through; after the window it may be tried again.
+ */
+export function abandonedWarmupThreads(history: HistoryEntry[], now: number, hours = 24): Set<string> {
+  const since = now - hours * 3_600_000;
+  const out = new Set<string>();
+  for (const e of history) {
+    if (e.kind !== 'draft.declined' && e.kind !== 'gate.block') continue;
+    const d = e.data ?? {};
+    if (d.warming !== true || typeof d.threadId !== 'string' || !d.threadId) continue;
+    const at = Date.parse(e.ts);
+    if (Number.isFinite(at) && at >= since) out.add(d.threadId);
+  }
+  return out;
+}
+
 export function warmingCandidates(
   threads: Thread[], drafted: ReadonlySet<string>, now: number, karma: number | null,
   flooredSubs: ReadonlySet<string> = KARMA_FLOOR_SUBS
@@ -188,6 +209,7 @@ export async function warmupDraft(opts?: { dry?: boolean }): Promise<WarmupResul
 
   /* ---------- 2. which threads are worth a comment ---------- */
   const drafted = new Set((await loadDrafts()).map((d) => d.threadId));
+  for (const id of abandonedWarmupThreads(await loadHistory({ limit: 5000 }), Date.now())) drafted.add(id);
   const candidates = warmingCandidates(await loadThreads(), drafted, Date.now(), c.karma, await warmupFlooredSubs());
 
   say.step(`Targets : ${candidates.length} thread(s) inside the warming window`);
