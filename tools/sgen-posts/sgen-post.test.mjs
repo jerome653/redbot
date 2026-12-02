@@ -110,6 +110,21 @@ test('takeLock: exclusive while held, free after release, taken over when stale'
   assert.ok(takeLock(p), 'an hour-old lock is stale and taken over');
 });
 
+test('takeLock: a lock younger than a run can live (30 min under systemd) is never taken over', () => {
+  const p = join(mkdtempSync(join(tmpdir(), 'sgen-lock-')), 'l');
+  assert.ok(takeLock(p));
+  const ago = (min) => new Date(Date.now() - min * 60_000);
+  utimesSync(p, ago(31), ago(31));
+  assert.equal(takeLock(p), null, '31 min old: the first run may still be sending');
+  utimesSync(p, ago(46), ago(46));
+  assert.ok(takeLock(p), '46 min old: past any run, taken over');
+});
+
+test('sendOutcome: a code with no output still means the command ran', () => {
+  assert.equal(sendOutcome({ ok: false, code: 1 }).status, 'failed');
+  assert.equal(sendOutcome({ ok: false, code: null }).status, 'failed');
+});
+
 test('inHours: the Manila posting window', () => {
   assert.equal(inHours('21-24', new Date('2026-12-02T13:30:00Z')), true);   // 21:30 Manila
   assert.equal(inHours('21-24', new Date('2026-12-02T12:59:00Z')), false);  // 20:59 Manila
