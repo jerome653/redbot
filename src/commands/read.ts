@@ -50,10 +50,51 @@ export function refreshMinutes(env: Record<string, string | undefined> = process
   return Number.isFinite(n) && n >= 0 ? n : config.limits.threadRefreshMinutes;
 }
 
+/**
+ * Does this page TITLE say the slug never resolved to a community?
+ *
+ * When redbot navigates to `/r/<slug>/new/` and the slug is not a real community - not found,
+ * private, banned, or a typo - reddit does not serve a feed. It serves its generic landing
+ * document, whose <title> is the site title rather than the subreddit's. That page carries no
+ * `/comments/` links, so collectPermalinks returns 0 and the read is INDISTINGUISHABLE from a
+ * genuinely quiet community: a selector.miss with collected 0.
+ *
+ * That ambiguity is exactly what let r/Wordpress_Development (#33) sit on the list for 57 days
+ * bleeding ~15 page loads a cycle. MEASURED on cardinal: every one of 20+ empty reads from
+ * 2026-11-10 to 2026-11-12 recorded the page title "Reddit - The heart of the internet", the
+ * generic landing title, while the same account collected from other subreddits in the same
+ * cycles (so it was not a 429 - those record as ratelimit).
+ *
+ * This recognises that generic title so an empty read on a non-resolving slug can be FLAGGED
+ * (unavailable: true on the row) and acted on at once, rather than waiting for a week of zero
+ * yield. It is deliberately a tight allowlist of the generic landing title, not a fuzzy match: a
+ * real subreddit's title ("r/webdev", "WordPress - Reddit") must never be mistaken for a dead
+ * slug, because that would switch off a working source.
+ */
+const REDDIT_GENERIC_TITLES = new Set([
+  'reddit - the heart of the internet',
+  'reddit',
+]);
+
+export function looksLikeMissingCommunity(title: string | null | undefined): boolean {
+  if (!title) return false;
+  return REDDIT_GENERIC_TITLES.has(title.trim().toLowerCase());
+}
+
 export async function noteEmptyRead(page: { title(): Promise<string> }, name: string): Promise<void> {
   const title = await page.title().catch(() => '');
-  await record('selector.miss', `no post links found on r/${name}`, { subreddit: name, selectors: 'sel.feedScope', title });
-  say.warn(`r/${name} showed no posts (page title "${title}"). If it stays empty, it may be private, banned or misspelled: \`redbot sources off ${name}\`.`);
+  const unavailable = looksLikeMissingCommunity(title);
+  await record('selector.miss', `no post links found on r/${name}`, {
+    subreddit: name, selectors: 'sel.feedScope', title,
+    ...(unavailable ? { unavailable: true } : {})
+  });
+  if (unavailable) {
+    say.warn(`r/${name} does not resolve to a community - reddit served its generic landing page ` +
+             `(title "${title}"), not a feed, so this slug is unavailable (not found, private, ` +
+             `banned or misspelled). Turn it off: \`redbot sources off ${name}\`.`);
+  } else {
+    say.warn(`r/${name} showed no posts (page title "${title}"). If it stays empty, it may be private, banned or misspelled: \`redbot sources off ${name}\`.`);
+  }
 }
 
 export async function read(subreddit: string | undefined, limit?: number, sort?: string): Promise<number> {
