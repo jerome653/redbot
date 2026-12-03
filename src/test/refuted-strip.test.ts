@@ -189,15 +189,34 @@ describe('deleting what was refuted', () => {
     }
   });
 
-  test('a quote also sitting inside a longer word refuses: the check after deletion stays a substring check', () => {
-    /* The exact sentence is located and only it is cut; the utf8mb4 sentence is kept, and the net
-       after deletion still sees "set the charset to utf8" in it, so the original REJECT stands. */
+  test('a quote also sitting inside a longer word of a KEPT sentence: only the located sentence is cut, the net does not abort the strip', () => {
+    /* The exact "...utf8" sentence is located and cut; the "utf8mb4" sentence is kept. The net after
+       deletion is word-bounded (#30 finding 2), so seeing "set the charset to utf8" only inside "utf8mb4"
+       does not refuse - the refuted claim is removed rather than left standing. */
     const body = 'Set the charset to utf8 in my.cnf first. Your tables need a wider set for emoji, so set the ' +
       'charset to utf8mb4 on each table. Then convert the existing columns one at a time. Rerun the import ' +
       'from the shell once that is done. Check the row counts against the source after.';
     const p = planStrip({ body, certs: [cert({ reasons: [fatal('c1')], claims: [claim('c1', 'set the charset to utf8')] })] });
-    assert.equal(p.ok, false, 'the utf8mb4 sentence must not be deleted with it');
-    if (!p.ok) assert.match(p.why, /still in the body/);
+    assert.equal(p.ok, true, p.ok ? '' : p.why);
+    if (!p.ok) return;
+    assert.equal(p.removed, 1);
+    assert.ok(p.body.includes('utf8mb4'), 'the correct utf8mb4 sentence must survive');
+    assert.ok(!/in my\.cnf first/.test(p.body), 'the refuted utf8 sentence must be gone');
+  });
+
+  test('the net after deletion is word-bounded: a refuted phrase left only inside a LARGER word of a kept sentence does not abort the strip (#30 finding 2)', () => {
+    /* Issue #30 finding 2: the located refuted sentence is cut, the correct "utf8mb4" sentence is kept,
+       and the substring net must not read "set the charset to utf8" inside "utf8mb4" and refuse the whole
+       strip - that would leave the refuted claim in the draft. A genuine restatement is still caught by the
+       other-punctuation test above. */
+    const body = 'Set the charset to utf8 to fix the emoji import. For full emoji support you actually want to set ' +
+      'the charset to utf8mb4 on every table. Then convert the existing columns and rerun the import from the shell.';
+    const p = planStrip({ body, certs: [cert({ reasons: [fatal('c1')], claims: [claim('c1', 'set the charset to utf8')] })], minKeepRatio: 0 });
+    assert.equal(p.ok, true, p.ok ? '' : p.why);
+    if (!p.ok) return;
+    assert.equal(p.removed, 1);
+    assert.ok(p.body.includes('utf8mb4'), 'the correct utf8mb4 sentence must survive');
+    assert.ok(!/to fix the emoji import/.test(p.body), 'the refuted sentence must be gone');
   });
 
   test('an apostrophe the fold drops still ends a word: "the server" is found in "the server’s"', () => {

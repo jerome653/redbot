@@ -227,6 +227,22 @@ function fragments(quote: string): string[] {
 
 /** Letters and digits only: what a restatement in other punctuation or spacing still shares. */
 const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+/**
+ * bare(), but keeping each surviving character's index in the source, so a bared match can be read
+ * back on its word edges in the source. Mirrors fold's 1:1 rule when lowercasing changes length.
+ */
+function bareAt(s: string): { text: string; at: number[] } {
+  let text = '';
+  const at: number[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]!;
+    if (/[^\p{L}\p{N}]/u.test(c)) continue;
+    const lc = c.toLowerCase();
+    text += lc.length === 1 ? lc : c;
+    at.push(i);
+  }
+  return { text, at };
+}
 
 /**
  * A match counts only on a word boundary: no letter, digit or combining mark against either edge, so
@@ -359,11 +375,22 @@ export function planStrip(input: StripInput): StripPlan {
   out = out.split('\n').filter((l) => !MARK_ONLY.test(l)).map((l) => l.trimEnd())
     .join('\n').replace(/\n{3,}/g, '\n\n').trim();
 
-  /* A substring check on purpose, unlike the word-bounded search above: it is the net for restatements,
-     letters and digits only, so it has no word edges to read, and catching "reset the charset to utf8"
-     or a kept "utf8mb4" sentence can only ever add a refusal, never leave a refuted claim behind. */
+  /* The net for a restatement the located deletion missed: letters and digits only, so a restatement in
+     other punctuation or spacing ("set max-allowed-packet to 64 M") is still caught. But read back on the
+     source's word edges, so a refuted phrase surviving only INSIDE a larger word of a kept sentence
+     ("set the charset to utf8" inside "utf8mb4") no longer refuses and aborts the whole strip (#30
+     finding 2) - that would leave the refuted claim in the draft. Reuses onWordEdges, the same guard the
+     locating search above uses. */
+  const outBare = bareAt(out);
   for (const f of refutedFragments) {
-    if (bare(out).includes(bare(f))) return no(`the refuted claim is still in the body after deletion: "${f.slice(0, 80)}"`);
+    const fb = bare(f);
+    if (!fb) continue;
+    for (let i = outBare.text.indexOf(fb); i !== -1; i = outBare.text.indexOf(fb, i + 1)) {
+      const from = outBare.at[i]!, to = outBare.at[i + fb.length - 1]! + 1;
+      if (onWordEdges(out, from, to)) {
+        return no(`the refuted claim is still in the body after deletion: "${f.slice(0, 80)}"`);
+      }
+    }
   }
   for (const line of input.protect ?? []) {
     if (line && body.includes(line) && !out.includes(line)) return no('it would remove the disclosure line');
