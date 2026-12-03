@@ -18,6 +18,7 @@ import { pathToFileURL } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
 import { firstUsable, firstVisible } from '../reddit/scrape.js';
 import { isHeadlessUA, HeadlessBrowserError } from '../browser.js';
+import { headlessSkipReason } from './helpers/headless.js';
 
 const PAGE = `<!doctype html><body>
   <div id="ce" contenteditable="true">a real composer</div>
@@ -33,7 +34,12 @@ const PAGE = `<!doctype html><body>
 let browser: Browser;
 let page: Page;
 
+/* Skipped, not failed, when Playwright's Chromium is absent. The two pure tests at the foot of
+   this file (isHeadlessUA, HeadlessBrowserError) take no browser and are NOT guarded. */
+const SKIP = headlessSkipReason();
+
 before(async () => {
+  if (SKIP) return;            // nothing to launch — the browser tests below are skipped
   /* A folder of its own, not a fixed name in the shared temp dir. On cardinal 2026-10-17 a run as
      root left /tmp/redbot-composer-usable.html owned by root, the next run as another user could
      not overwrite it (EACCES), and all 13 tests failed in this hook. */
@@ -48,13 +54,13 @@ after(async () => { await browser?.close(); });
 
 /* ---------------------------------------------------------------- the composer */
 
-test('a contenteditable composer is usable', async () => {
+test('a contenteditable composer is usable', { skip: SKIP }, async () => {
   const el = await firstUsable(page, ['#ce']);
   assert.ok(el, 'Reddit\'s composer is a contenteditable div — it must be accepted');
   assert.equal(await el!.textContent(), 'a real composer');
 });
 
-test('a textarea composer is usable', async () => {
+test('a textarea composer is usable', { skip: SKIP }, async () => {
   assert.ok(await firstUsable(page, ['#ta']));
 });
 
@@ -64,12 +70,12 @@ test('a textarea composer is usable', async () => {
  * `firstVisible` returns a readonly editor — it is visible, after all — and the failure then
  * happens at the typing step, reported as a composer problem when the composer was found.
  */
-test('a readonly editor is visible but NOT usable', async () => {
+test('a readonly editor is visible but NOT usable', { skip: SKIP }, async () => {
   assert.ok(await firstVisible(page, ['#ro']), 'precondition: it is visible');
   assert.equal(await firstUsable(page, ['#ro']), null, 'and must be rejected as an editor');
 });
 
-test('a disabled input is rejected', async () => {
+test('a disabled input is rejected', { skip: SKIP }, async () => {
   assert.ok(await firstVisible(page, ['#dis']), 'precondition: it is visible');
   assert.equal(await firstUsable(page, ['#dis']), null);
 });
@@ -82,35 +88,35 @@ test('a disabled input is rejected', async () => {
  * `isEditable()` throws on a <button>. Requiring `isEditable() === true` would reject every
  * submit button — turning a robustness fix into a total publish outage.
  */
-test('an enabled button is usable, even though isEditable throws on it', async () => {
+test('an enabled button is usable, even though isEditable throws on it', { skip: SKIP }, async () => {
   assert.ok(await firstUsable(page, ['#btn']),
     'a button must survive: isEditable throws here, which is not evidence against it');
 });
 
-test('a disabled submit button is rejected', async () => {
+test('a disabled submit button is rejected', { skip: SKIP }, async () => {
   assert.ok(await firstVisible(page, ['#btndis']), 'precondition: it is visible');
   assert.equal(await firstUsable(page, ['#btndis']), null,
     'Reddit disables submit until the body is non-empty — clicking it does nothing');
 });
 
-test('a plain element is kept, because nothing disproves it', async () => {
+test('a plain element is kept, because nothing disproves it', { skip: SKIP }, async () => {
   assert.ok(await firstUsable(page, ['#plain']));
 });
 
 /* ---------------------------------------------------------------- ordering and visibility */
 
-test('a hidden editor is skipped even though it reports editable', async () => {
+test('a hidden editor is skipped even though it reports editable', { skip: SKIP }, async () => {
   /* isEditable() is true for a display:none contenteditable — visibility still has to gate. */
   assert.equal(await firstUsable(page, ['#hidden']), null);
 });
 
-test('candidates are tried in order, and the first usable one wins', async () => {
+test('candidates are tried in order, and the first usable one wins', { skip: SKIP }, async () => {
   const el = await firstUsable(page, ['#missing', '#ro', '#ce']);
   assert.ok(el, 'it should fall past the absent and the readonly to the real composer');
   assert.equal(await el!.textContent(), 'a real composer');
 });
 
-test('no usable candidate returns null rather than throwing', async () => {
+test('no usable candidate returns null rather than throwing', { skip: SKIP }, async () => {
   assert.equal(await firstUsable(page, ['#missing', '#ro', '#btndis']), null);
 });
 
@@ -119,7 +125,7 @@ test('no usable candidate returns null rather than throwing', async () => {
  *
  * The safety property that makes this swap-in safe: it can only ever narrow.
  */
-test('firstUsable is a strict subset of firstVisible', async () => {
+test('firstUsable is a strict subset of firstVisible', { skip: SKIP }, async () => {
   for (const id of ['#ce', '#ta', '#ro', '#dis', '#btn', '#btndis', '#plain', '#hidden']) {
     const usable = await firstUsable(page, [id]);
     if (usable) {
