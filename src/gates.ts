@@ -20,7 +20,7 @@ import { policy } from './policy.js';
 import { isQuestionShaped, currentAgeHours } from './select.js';
 import { MIN_OPPORTUNITY_SCORE } from './opportunity.js';
 import { parseReplyBackDraftId } from './reply-back.js';
-import { checkWarmingComment, checkWarmingPace, isWarmingTarget, warmingStage } from './warming.js';
+import { checkWarmingComment, checkWarmingPace, isWarmingTarget, isWarmupDraftId, warmingStage } from './warming.js';
 import type { HealthVerdict } from './health.js';
 import type { WindowVerdict } from './window.js';
 import type { ThreadState } from './reddit/thread-state.js';
@@ -355,7 +355,16 @@ export function evaluateGates(input: GateInput): GateResult {
     });
     for (const i of pace.issues) blocks.push({ gate: `warming:${i.rule}`, reason: i.detail });
     for (const w of pace.warnings) warnings.push(`warming — ${w}`);
+  }
 
+  /* ---- 6c. warming:target — re-checked at publish for ANY warmup draft (issue #45) ---- */
+  // `redbot warmup` only DRAFTS while warming, and 6b above only ran this check while
+  // `warmingStage` still said warming. A warmup draft (id `w_`) written just before the account
+  // graduates and published just after would otherwise skip the one remaining guard on which
+  // thread it lands on (triage/not-a-question are waived for warmup). So the target check runs
+  // whenever the account is warming OR the draft is a warmup draft, regardless of stage. The
+  // stage-1 comment/pace rules above stay keyed to `stage.warming`; only the target is lifted.
+  if (stage.warming || isWarmupDraftId(input.draft.id)) {
     // Stage 1 picks threads for being READ, which is a tighter question than the 72h publish
     // ceiling above answers: a 6h-old thread is well inside that ceiling and still buried.
     // A reply-back is judged on the REPLY (stale-reply above), not the thread: the thread's age and
@@ -370,7 +379,10 @@ export function evaluateGates(input: GateInput): GateResult {
         title: input.thread.title
       });
       if (!target.ok) {
-        blocks.push({ gate: 'warming:target', reason: `${stage.why} — ${target.why}` });
+        const why = stage.warming
+          ? stage.why
+          : 'a warmup draft published after the account graduated — the warming target still applies';
+        blocks.push({ gate: 'warming:target', reason: `${why} — ${target.why}` });
       }
     }
   }
