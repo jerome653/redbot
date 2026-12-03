@@ -24,7 +24,8 @@
  * rather than substituted with the signed-in result.
  */
 import type { Browser, Page } from 'playwright';
-import { attach, isBrowserUp, whoAmI, isBlocked, isRateLimited, NoBrowserError } from '../browser.js';
+import { attach, isBrowserUp, whoAmI, isBlocked, isRateLimited, NoBrowserError, type Session } from '../browser.js';
+import { checkAnonymousVisibility, type VisibilityResult } from '../reddit/visibility.js';
 import { loadDrafts, loadThreads } from '../store.js';
 import { appendInteraction, INTERACTION_SCHEMA_VERSION, type ObservedReply } from '../interactions.js';
 import { currentAgeHours } from '../select.js';
@@ -328,6 +329,55 @@ async function openSignedOut(browser: Browser): Promise<{ page: Page; close: () 
   }
 }
 
+/**
+ * WHICH signed-out browser the sweep should use.
+ *
+ * Pure so the decision is unit-tested rather than discovered only on a live cardinal run. The
+ * strong vector — a separate clean-profile Chrome named by REDBOT_ANON_CDP — is used only when
+ * that endpoint is BOTH configured and currently answering. Anything else (unset, or configured
+ * but its Chrome is not up) falls back to the weaker in-browser `newContext` path, exactly as
+ * before this was wired, so a missing sidecar is a silent non-regression, never a failure.
+ */
+export function selectSignedOutVector(
+  anonEndpoint: string | null,
+  anonReachable: boolean
+): 'anon-clean-profile' | 'in-browser-context' {
+  return anonEndpoint && anonReachable ? 'anon-clean-profile' : 'in-browser-context';
+}
+
+/**
+ * How a clean-profile anonymous reading becomes observation rows.
+ *
+ * Pure, and separate from the I/O, for the same reason `readRemoval` is: the mapping is the part
+ * worth pinning with a test, and it must agree exactly with the kinds the in-browser signed-out
+ * block records so the two vectors stay comparable in health.ts.
+ *
+ *   - reader was NOT anonymous (signed in, or no context) -> nothing established, do not record
+ *     (the clean-profile equivalent of today's "signed out: UNAVAILABLE").
+ *   - interstitial never cleared (clearedAfterSeconds is undefined) -> visibility is UNESTABLISHED,
+ *     not disproven, so again nothing is recorded — recording a false absence here is exactly the
+ *     shadow-removal false positive checkAnonymousVisibility was written to avoid.
+ *   - visible             -> reply-visible-signed-out (value true)
+ *   - absent              -> reply-absent-signed-out  (value false)
+ *   - present-but-removed -> reply-absent-signed-out  (value false) AND reply-marked-removed,
+ *     mirroring the in-browser block, since health.ts:263 counts only reply-marked-removed.
+ */
+export function planAnonObservation(vis: VisibilityResult): {
+  recordable: boolean;
+  visibilityKind: 'reply-visible-signed-out' | 'reply-absent-signed-out' | null;
+  value: boolean | null;
+  removed: boolean;
+} {
+  if (!vis.wasAnonymous || vis.clearedAfterSeconds === undefined) {
+    return { recordable: false, visibilityKind: null, value: null, removed: false };
+  }
+  if (vis.visible) {
+    return { recordable: true, visibilityKind: 'reply-visible-signed-out', value: true, removed: false };
+  }
+  const removed = /removed|deleted/i.test(vis.observed);
+  return { recordable: true, visibilityKind: 'reply-absent-signed-out', value: false, removed };
+}
+
 export async function observe(draftIdArg?: string, opts?: { checkpoint?: string }): Promise<number> {
   say.head('redbot observe');
 
@@ -438,7 +488,36 @@ async function observeTargets(
   const forced = opts.forced;
   let observed = 0;
   const s = await attach();
-  const out = await openSignedOut(s.browser);
+
+  /**
+   * SIGNED-OUT VECTOR SELECTION.
+   *
+   * Prefer a SEPARATE clean-profile Chrome (REDBOT_ANON_CDP) when one is configured and up: it is
+   * the only reader that is truly signed out, waits Reddit's interstitial out, and verifies it is
+   * not logged in before trusting the reading (src/reddit/visibility.ts). Without it, fall back to
+   * the original `openSignedOut` newContext on this same signed-in Chrome — the weaker check that
+   * returned null, and so recorded nothing, on ~99% of runs. The whole acquisition is wrapped so
+   * ANY anon-side problem (unset, non-loopback, Chrome down, headless, attach failure) degrades to
+   * the fallback with a warning and zero change to today's behaviour.
+   */
+  let anon: Session | null = null;
+  try {
+    let anonEndpoint: string | null = null;
+    try {
+      anonEndpoint = config.anonBrowser.cdpEndpoint;
+    } catch (e) {
+      say.warn(`  REDBOT_ANON_CDP rejected (${e instanceof Error ? e.message : String(e)}) — using the in-browser signed-out context`);
+      anonEndpoint = null;
+    }
+    const anonReachable = anonEndpoint ? await isBrowserUp(anonEndpoint) : false;
+    if (selectSignedOutVector(anonEndpoint, anonReachable) === 'anon-clean-profile') {
+      anon = await attach(anonEndpoint!);
+    }
+  } catch (e) {
+    say.warn(`  clean-profile signed-out browser unavailable (${e instanceof Error ? e.message : String(e)}) — using the in-browser signed-out context`);
+    anon = null;
+  }
+  const out = anon ? null : await openSignedOut(s.browser);
   const threads = await loadThreads();
 
   /* Unattended only: a page that rendered no comment at all is unreadable, not "absent". Reddit
@@ -531,10 +610,56 @@ async function observeTargets(
 
       /* ---- signed out ---- */
       let outSight: CommentSighting | null = null;
-      if (out && unattended) {
+      if (anon) {
+        /**
+         * The strong vector: a separate clean-profile Chrome. `checkAnonymousVisibility` owns the
+         * interstitial wait and the "am I really signed out?" guard; `planAnonObservation` maps its
+         * reading to the SAME observation kinds the in-browser block below writes, so the two are
+         * comparable in health.ts. A reading that established nothing (signed in, or the challenge
+         * never cleared) is reported and NOT recorded — the clean-profile UNAVAILABLE.
+         */
+        const vis = await checkAnonymousVisibility(anon.browser, url, { commentId: draft.commentId });
+        const plan = planAnonObservation(vis);
+        say.step(`  signed out (clean profile): ${vis.visible ? 'visible' : 'NOT VISIBLE'} — ${vis.observed}`);
+        if (!plan.recordable) {
+          say.warn('  signed out: UNAVAILABLE — ' + vis.observed + '. Not recorded as an observation.');
+        } else {
+          await recordObservation({
+            account: me.username,
+            kind: plan.visibilityKind!,
+            vector: 'signed-out',
+            permalink: url,
+            checkpoint,
+            value: plan.value,
+            note:
+              `clean-profile anonymous read: ${vis.observed}` +
+              (vis.clearedAfterSeconds != null ? ` (interstitial cleared after ${vis.clearedAfterSeconds}s)` : '') +
+              `; elapsed ${elapsedMinutes} min. Records only what a logged-out browser rendered — not why.`
+          });
+          if (plan.removed) {
+            await recordObservation({
+              account: me.username,
+              kind: 'reply-marked-removed',
+              vector: 'signed-out',
+              permalink: url,
+              checkpoint,
+              value: vis.observed,
+              note: 'a clean-profile logged-out reader saw Reddit\'s removal text; it does not say who removed it or why'
+            });
+          }
+          if (inView.present && plan.visibilityKind === 'reply-absent-signed-out') {
+            say.warn('  visible signed in, not visible signed out (clean profile). That is the observation; it does not');
+            say.warn('  establish a cause. Do not post again from this account until a person has looked.');
+          }
+        }
+      } else if (out && unattended) {
         await out.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
         await out.page.waitForTimeout(2000);
       }
+      /* The original in-browser signed-out path, used ONLY when no clean-profile Chrome was
+         attached. Guarded as a whole so the UNAVAILABLE/newContext branches never fire — and
+         `out.page` is never dereferenced — once the anon vector has produced the reading. */
+      if (!anon) {
       if (out && unattended && !(await rendered(out.page))) {
         say.warn('  signed out: the page rendered no comments — unreadable, not recorded.');
       } else if (!out) {
@@ -599,6 +724,7 @@ async function observeTargets(
           say.warn('  establish a cause. Do not post again from this account until a person has looked.');
         }
       }
+      } /* end: in-browser signed-out fallback (if (!anon)) */
 
       await record('observe', `checkpoint ${checkpoint} for ${draft.id}`, {
         draftId: draft.id,
@@ -664,6 +790,7 @@ async function observeTargets(
     return { observed, stopped: null };
   } finally {
     if (out) await out.close();
+    if (anon) await anon.close();
     await s.close();
   }
 }
