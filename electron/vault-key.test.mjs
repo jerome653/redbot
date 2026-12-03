@@ -145,8 +145,13 @@ describe('a key already in the environment', () => {
   const ENV_KEY = 'A'.repeat(43) + '=';   // 32 bytes, base64
 
   test('is used as-is and adopted into the store for next time', () => {
+    /* Adoption into the OS store is a Windows/macOS behaviour: on Linux branch 1 of
+       ensureVaultKey deliberately does NOT write the store (the 25 s D-Bus timeout measured on
+       cardinal), a path the 'on Linux' describe below covers. Pin win32 so this test asserts
+       the adopt path on any host — CI (windows) or a Linux dev/CI box — instead of failing
+       only because process.platform happens to be linux. */
     process.env.REDBOT_VAULT_KEY = ENV_KEY;
-    const r = ensureVaultKey({ safeStorage: fakeStore(), userData, envValue: () => null });
+    const r = ensureVaultKey({ safeStorage: fakeStore(), userData, envValue: () => null, platform: 'win32' });
     assert.equal(r.source, 'environment');
     assert.equal(r.stored, true);
     assert.equal(process.env.REDBOT_VAULT_KEY, ENV_KEY, 'the environment key was replaced');

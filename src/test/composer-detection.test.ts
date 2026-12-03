@@ -28,9 +28,14 @@ import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, type Browser, type Page } from 'playwright';
 import { firstVisible, firstUsable } from '../reddit/scrape.js';
+import { headlessSkipReason } from './helpers/headless.js';
 
 let browser: Browser;
 let page: Page;
+
+/* Skipped, not failed, when Playwright's Chromium is absent on this box (a fresh clone, a
+   machine that never ran `playwright install`). CI installs it, so there these run for real. */
+const SKIP = headlessSkipReason();
 
 /** Every shape the composer detection has to tell apart, on one page. */
 const FIXTURE = `
@@ -51,13 +56,14 @@ const FIXTURE = `
 </body></html>`;
 
 before(async () => {
+  if (SKIP) return;            // nothing to launch — the suite below is skipped
   browser = await chromium.launch();
   page = await browser.newPage();
   await page.setContent(FIXTURE);
 });
 after(async () => { await browser?.close(); });
 
-describe('a composer with no layout box', () => {
+describe('a composer with no layout box', { skip: SKIP }, () => {
   test('is invisible to firstVisible — the measurement the blocker rests on', async () => {
     /* If this ever goes green, Playwright changed and the rest of this file needs rereading. */
     assert.equal(await firstVisible(page, ['#zerobox']), null,
@@ -70,7 +76,7 @@ describe('a composer with no layout box', () => {
   });
 });
 
-describe('firstUsable is a superset of firstVisible, never a subset', () => {
+describe('firstUsable is a superset of firstVisible, never a subset', { skip: SKIP }, () => {
   /**
    * The regression that produced the outage: `firstUsable` was rewritten as a NARROWER check
    * while its name and its callers implied a wider one. Anything the old finder could see, the
@@ -87,7 +93,7 @@ describe('firstUsable is a superset of firstVisible, never a subset', () => {
   }
 });
 
-describe('what must still be refused', () => {
+describe('what must still be refused', { skip: SKIP }, () => {
   /* The fallback must not turn "hidden" into "present". Each of these is a page saying no. */
   for (const id of ['display-none', 'visibility-hidden', 'hidden-attr']) {
     test(`#${id} is not a usable composer`, async () => {
@@ -121,7 +127,7 @@ describe('what must still be refused', () => {
   });
 });
 
-test('the first usable candidate wins, and an unusable one does not shadow it', async () => {
+test('the first usable candidate wins, and an unusable one does not shadow it', { skip: SKIP }, async () => {
   /* Selector lists are ordered fallbacks. A hidden element earlier in the list must not stop the
      real composer later in it from being found. */
   const found = await firstUsable(page, ['#display-none', '#hidden-attr', '#normal']);
