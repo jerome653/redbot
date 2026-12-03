@@ -455,8 +455,14 @@ describe('the schema-derived column map', () => {
     // retirement is a thread id, a sentence and when it was decided. This count is what proved
     // the three new columns are COERCED rather than arriving as raw text — src/db/retirement.ts
     // reads two timestamps back out and had to be written for a `Date`, not a string.
+    //
+    // Migration 0027 (ceiling_pinned_by_stage) adds ONE boolean and nothing else:
+    //   boolean  14 -> 15   accounts.ceiling_pinned_by_stage
+    // The 0/1 marker that tells a cadence stage-pin of daily_ceiling 3 apart from an operator's
+    // deliberate 3 (src/db/ceilings.ts). It carries the IN (0,1) domain, so the facade coerces it
+    // to true/false — this count is exactly what says a new column of that shape has appeared.
     const expected = {
-      date: 49, json: 24, boolean: 14, blob: 3
+      date: 49, json: 24, boolean: 15, blob: 3
     };
 
     const rows = await getPool().query<{ name: string; sql: string }>(

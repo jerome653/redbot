@@ -10,6 +10,12 @@
  * selection every cycle, but touches ONLY the staged-pin state (3 <-> NULL): an operator's
  * explicit console ceiling (1, 5, ...) is never clobbered.
  *
+ * PR #122's verifier flagged the one value the literal-3 sentinel could NOT distinguish: an
+ * operator who deliberately sets a ceiling of exactly 3. Migration 0027 adds a 0/1 marker,
+ * ceiling_pinned_by_stage, so reclassify only ever touches ITS OWN pins — it graduates a 3
+ * only when the flag is 1, and sets the flag when it re-pins. An operator's explicit 3 carries
+ * flag 0 and is never graduated. The tests below lock that in.
+ *
  * Harness mirrors src/test/karma-measured-on.test.ts: a throwaway migrated DB + getPool. Each
  * test uses its own handles so no row teardown is needed; the classification only ever concerns
  * the accounts a test inserts, and a graduated mature account stays graduated on a re-run.
@@ -36,10 +42,14 @@ const { reclassifyStagedCeilings } = await import('../db/ceilings.js');
 
 after(async () => { await closePool(); rmSync(dir, { recursive: true, force: true }); });
 
-async function addAccount(handle: string, dailyCeiling: number | null): Promise<void> {
+/**
+ * Insert an account. `pinnedByStage` is the 0027 marker: 1 when the cadence stage set the 3,
+ * 0 for an operator ceiling (or any non-3). A stage pin graduates; an operator 3 does not.
+ */
+async function addAccount(handle: string, dailyCeiling: number | null, pinnedByStage = 0): Promise<void> {
   await getPool().query(
-    'INSERT INTO accounts (handle, knows, subreddits, daily_ceiling) VALUES ($1,$2,$3,$4)',
-    [handle, JSON.stringify([]), JSON.stringify([]), dailyCeiling]
+    'INSERT INTO accounts (handle, knows, subreddits, daily_ceiling, ceiling_pinned_by_stage) VALUES ($1,$2,$3,$4,$5)',
+    [handle, JSON.stringify([]), JSON.stringify([]), dailyCeiling, pinnedByStage]
   );
 }
 
@@ -54,8 +64,16 @@ async function ceilingOf(handle: string): Promise<number | null> {
   return r.rows[0]!.daily_ceiling;
 }
 
-test('a. GRADUATE: pinned at 3 with latest karma 15 -> NULL (rides the cap)', async () => {
-  await addAccount('a_grad', 3);
+// The column carries a `CHECK (... IN (0,1))` domain, so db.ts rehydrates it to a JS boolean
+// (same idiom as drafts.has_disclosure). Coerce to 0/1 so the pin state reads plainly here.
+async function flagOf(handle: string): Promise<number> {
+  const r = await getPool().query<{ ceiling_pinned_by_stage: number | boolean }>(
+    'SELECT ceiling_pinned_by_stage FROM accounts WHERE handle = $1', [handle]);
+  return Number(r.rows[0]!.ceiling_pinned_by_stage);
+}
+
+test('a. GRADUATE: stage-pinned at 3 (flag 1) with latest karma 15 -> NULL (rides the cap)', async () => {
+  await addAccount('a_grad', 3, 1);
   await karma('a_grad', 15, '2026-12-01T00:00:00.000Z');
   await reclassifyStagedCeilings(getPool());
   assert.equal(await ceilingOf('a_grad'), null);
@@ -86,7 +104,7 @@ test('c2. a MATURE account at an explicit 5 is still not touched (only a 3 gradu
 });
 
 test('d. IDEMPOTENT: running twice yields the same state as once', async () => {
-  await addAccount('d_grad', 3);    await karma('d_grad', 15, '2026-12-01T00:00:00.000Z');
+  await addAccount('d_grad', 3, 1);  await karma('d_grad', 15, '2026-12-01T00:00:00.000Z');
   await addAccount('d_young', null); await karma('d_young', 1, '2026-12-01T00:00:00.000Z');
   await addAccount('d_opfive', 5);   await karma('d_opfive', 1, '2026-12-01T00:00:00.000Z');
   await reclassifyStagedCeilings(getPool());
@@ -106,11 +124,53 @@ test('e. FAILS-CLOSED: an unmeasured NULL account becomes 3, an operator ceiling
 });
 
 test('f. LATEST-BY-ID: older karma-5 (higher ts, lower id) + newer karma-15 (lower ts, higher id) graduates', async () => {
-  await addAccount('f_ordered', 3);
+  await addAccount('f_ordered', 3, 1);
   // Inserted FIRST -> lower id, but carries the LATER timestamp.
   await karma('f_ordered', 5, '2026-12-02T00:00:00.000Z');
   // Inserted SECOND -> higher id, but an EARLIER timestamp. Latest-by-id must pick THIS one.
   await karma('f_ordered', 15, '2026-12-01T00:00:00.000Z');
   await reclassifyStagedCeilings(getPool());
   assert.equal(await ceilingOf('f_ordered'), null, 'ORDER BY id DESC, not ts: the karma-15 is latest');
+});
+
+// ---------------------------------------------------------------------------
+// 0027: the stage flag is what decides whether a 3 may graduate.
+// ---------------------------------------------------------------------------
+
+test('g. STAGE FLAG GATES GRADUATION: an OPERATOR 3 (flag 0) stays 3 even when mature; a STAGE 3 (flag 1) graduates', async () => {
+  // Operator deliberately held this mature account at 3 — must NOT ride the cap.
+  await addAccount('g_op3', 3, 0);
+  await karma('g_op3', 50, '2026-12-01T00:00:00.000Z');
+  // Stage-pinned, now mature — must graduate.
+  await addAccount('g_stage3', 3, 1);
+  await karma('g_stage3', 50, '2026-12-01T00:00:00.000Z');
+  await reclassifyStagedCeilings(getPool());
+  assert.equal(await ceilingOf('g_op3'), 3, 'an operator ceiling of exactly 3 is never graduated');
+  assert.equal(await ceilingOf('g_stage3'), null, 'a stage pin of 3 on a matured account graduates');
+});
+
+test('h. RE-PIN SETS THE FLAG: a NULL account pinned back to 3 is marked stage-owned (flag 1)', async () => {
+  await addAccount('h_null', null);
+  await karma('h_null', 1, '2026-12-01T00:00:00.000Z');
+  assert.equal(await flagOf('h_null'), 0, 'starts unflagged');
+  await reclassifyStagedCeilings(getPool());
+  assert.equal(await ceilingOf('h_null'), 3);
+  assert.equal(await flagOf('h_null'), 1, 're-pin claims the pin so a later graduate may release it');
+});
+
+test('i. GRADUATE CLEARS THE FLAG: a graduated account is no longer stage-owned (flag 0)', async () => {
+  await addAccount('i_stage3', 3, 1);
+  await karma('i_stage3', 15, '2026-12-01T00:00:00.000Z');
+  await reclassifyStagedCeilings(getPool());
+  assert.equal(await ceilingOf('i_stage3'), null);
+  assert.equal(await flagOf('i_stage3'), 0, 'clearing the flag stops a re-pinned NULL being mistaken for this pin');
+});
+
+test('j. OPERATOR 3 THAT MATURES STAYS PINNED ACROSS RE-RUNS (regression for #122 known-limitation)', async () => {
+  await addAccount('j_op3', 3, 0);
+  await karma('j_op3', 99, '2026-12-01T00:00:00.000Z');
+  await reclassifyStagedCeilings(getPool());
+  await reclassifyStagedCeilings(getPool());
+  assert.equal(await ceilingOf('j_op3'), 3, 'the deliberate ceiling survives every cycle');
+  assert.equal(await flagOf('j_op3'), 0, 'and is never claimed by the stage');
 });

@@ -14,9 +14,20 @@
  * it — latest karma per account by HIGHEST id (not ts: a checkpoint reading can be back-dated),
  * mature when karma >= THRESHOLD. THRESHOLD is policy.cautionKarmaBelow.value, imported rather
  * than hardcoded so this tracks the policy. The refinement over re-running 0026 verbatim: this
- * touches ONLY the staged-pin state (3 <-> NULL). An operator's explicit console ceiling (1, 5,
- * ... set via src/console-accounts.ts) is NEVER clobbered — only a 3 graduates to NULL, and only
- * a NULL is re-pinned to 3.
+ * touches ONLY the staged-pin state (3 <-> NULL).
+ *
+ * WHICH 3 IS A STAGE PIN — the marker, not the value (migration 0027). #122 shipped this with a
+ * known limitation its verifier named: a literal 3 cannot tell a cadence stage pin apart from an
+ * operator who DELIBERATELY set a ceiling of exactly 3, so a matured operator-held 3 would
+ * graduate to NULL against the operator's intent. (An explicit 1, 5 or 0 was already safe — only
+ * 3 was ambiguous.) Migration 0027 adds accounts.ceiling_pinned_by_stage (0/1): 1 means the
+ * cadence stage set this 3, 0 means anyone else did. This function now reads that marker:
+ *
+ *   GRADUATE  only a stage pin (daily_ceiling = 3 AND ceiling_pinned_by_stage = 1) on a mature
+ *             account is cleared, and the flag is cleared with it — so a later re-pinned NULL is
+ *             never mistaken for this same pin. An operator's explicit 3 (flag 0) is NEVER touched.
+ *   RE-PIN    an unpinned (NULL) account that is NOT mature is pinned back to 3 AND the flag is
+ *             set to 1, claiming the pin so a future cycle may graduate it once it proves out.
  *
  * FAILS CLOSED, like 0026: with no karma observations the mature set is empty, so every NULL
  * account is pinned to 3 and none rides the raise. Under-sending, never over-sending.
@@ -49,18 +60,21 @@ const MATURE_CTE = `
 export async function reclassifyStagedCeilings(db: Db): Promise<ReclassifyResult> {
   const threshold = policy.cautionKarmaBelow.value;
 
-  // Graduate: a staged pin (3) on a now-mature account is cleared so it rides the cap.
+  // Graduate: a STAGE pin (3, flag 1) on a now-mature account is cleared so it rides the cap,
+  // and the flag is cleared with it. An operator's explicit 3 (flag 0) is left alone.
   const grad = await db.query(
     `${MATURE_CTE}
-     UPDATE accounts SET daily_ceiling = NULL
-      WHERE daily_ceiling = 3 AND handle IN (SELECT account FROM mature)`,
+     UPDATE accounts SET daily_ceiling = NULL, ceiling_pinned_by_stage = 0
+      WHERE daily_ceiling = 3 AND ceiling_pinned_by_stage = 1
+        AND handle IN (SELECT account FROM mature)`,
     [threshold]
   );
 
-  // Re-pin: an unpinned (NULL) account that is NOT mature is pinned back to the old cap.
+  // Re-pin: an unpinned (NULL) account that is NOT mature is pinned back to the old cap, and the
+  // pin is CLAIMED by the stage (flag 1) so a later cycle may graduate it once it proves out.
   const repin = await db.query(
     `${MATURE_CTE}
-     UPDATE accounts SET daily_ceiling = 3
+     UPDATE accounts SET daily_ceiling = 3, ceiling_pinned_by_stage = 1
       WHERE daily_ceiling IS NULL AND handle NOT IN (SELECT account FROM mature)`,
     [threshold]
   );

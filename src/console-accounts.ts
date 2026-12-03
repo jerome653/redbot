@@ -562,6 +562,13 @@ export async function updateConsoleAccount(body: UpdateBody): Promise<UpdateResu
     try {
       await upsertAccounts(getPool(), [account]);
       storedIn = 'database';
+      /* An operator who sets a ceiling by hand OWNS it. upsertAccounts never writes the cadence
+         marker, so clear it here when THIS edit set a ceiling — a deliberate ceiling (a manual 3
+         included) must not be graduated by reclassifyStagedCeilings (src/db/ceilings.ts). */
+      if (body.dailyCeiling !== undefined) {
+        await getPool().query(
+          'UPDATE accounts SET ceiling_pinned_by_stage = 0 WHERE handle = $1', [current.handle]);
+      }
     } catch (e) {
       return { ok: false, error: `The change could not be saved to the database: ${
         e instanceof Error ? e.message : String(e)}` };
