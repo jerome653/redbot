@@ -52,6 +52,7 @@ import { offWindowReason } from '../auto-windows.js';
 import { enabledSources, SourcesError } from '../sources.js';
 import { pruneTrace } from '../db/logs.js';
 import { getPool } from '../db.js';
+import { reclassifyStagedCeilings } from '../db/ceilings.js';
 
 /**
  * How many trace rows this install keeps.
@@ -148,6 +149,22 @@ export async function cycle(deps: CycleDeps = {
   rec: record
 }): Promise<number> {
   const account = deps.account();
+
+  /* Staged-cadence reclassification (migration 0026 re-run, idempotent). An account that crossed
+     the maturity line after #121 would otherwise stay pinned at the old cap forever, because 0026
+     runs once and nothing re-runs it. Two tiny UPDATEs over ~15 rows; a DB error here logs and the
+     cycle goes on — drafting must not depend on it. Only the staged pin (3 <-> NULL) ever moves, so
+     an operator'"'"'s explicit console ceiling is never clobbered. */
+  try {
+    const { graduated, repinned } = await reclassifyStagedCeilings(getPool());
+    if (graduated) say.ok(`Cadence: graduated ${graduated} account${graduated === 1 ? '' : 's'} to the cap`);
+    if (repinned) say.ok(`Cadence: re-pinned ${repinned} account${repinned === 1 ? '' : 's'} to the old cap`);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    say.warn(`Cadence reclassification skipped — ${msg}. Going on with the cycle.`);
+    await deps.rec('error', `cadence reclassify failed: ${msg}`, { level: 'warn', account: account?.handle ?? null }).catch(() => undefined);
+  }
+
   const verdict = await deps.window(account);
 
   if (!verdict.allowed) {
