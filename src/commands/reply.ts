@@ -149,9 +149,13 @@ export async function reply(
    */
   let latestCert: UnattendedInput['latestCert'] = null;
   if (opts?.unattended) {
-    /* Read by the REDDIT bar only. The certification row is loaded only under that bar, so the
-       other bars do exactly what they did, with no new read that could fail them. */
-    latestCert = publishBar() === 'REDDIT'
+    /* Read under the REDDIT bar and the ESCALATE warmup-REJECT path (certificationOnlyRefusal ->
+       certRuleBar, src/autopublish.ts): both consume latestCert, so both must have it loaded or an
+       eligible warmup REJECT is falsely refused "no certification row could be read" (issue #134).
+       The CERTIFIED and ANY bars never reach certRuleBar, so the extra read is unused and cannot
+       fail them; a read error is caught and warned, never a refusal. */
+    const bar = publishBar();
+    latestCert = bar === 'REDDIT' || bar === 'ESCALATE'
       ? await latestCertification(getPool(), target.id).catch((e: unknown) => {
           say.warn(`  certification row unreadable: ${e instanceof Error ? e.message : String(e)}`);
           return null;
