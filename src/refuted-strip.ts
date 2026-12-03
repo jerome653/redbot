@@ -313,20 +313,35 @@ export function planStrip(input: StripInput): StripPlan {
     const claim = cert!.claims.find((c) => c.id === id);
     const frags = claim ? fragments(claim.sourceQuote) : [];
     if (!frags.length) return no(`quote of claim ${id} not found in the body: it is missing or holds no words`);
-    const short = frags.find((f) => f.length < MIN_QUOTE);
-    if (short !== undefined) {
-      return no(`quote of claim ${id} has a piece too short to locate ("${short}"): "${claim!.sourceQuote.slice(0, 80)}"`);
-    }
+    /* The long pieces locate and doom the sentences; each must be found at least once. */
+    const claimDoomed = new Set<Span>();
     for (const f of frags) {
+      if (f.length < MIN_QUOTE) continue;
       let found = 0;
       for (let i = folded.text.indexOf(f); i !== -1; i = folded.text.indexOf(f, i + 1)) {
         const from = folded.at[i]!, to = folded.at[i + f.length - 1]! + 1;
         if (!onWordEdges(body, from, to)) continue;
         for (const s of spans) {
-          if (s.start < to && from < s.end) { doomed.add(s); found++; }
+          if (s.start < to && from < s.end) { doomed.add(s); claimDoomed.add(s); found++; }
         }
       }
       if (!found) return no(`quote of claim ${id} not found in the body: "${claim!.sourceQuote.slice(0, 80)}"`);
+    }
+    /* A short piece matches too much of any body to locate a sentence on its own, so it never seeds a
+       deletion (#30). It is safe ONLY when its text already lies inside a sentence a long sibling piece
+       doomed: then it is redundant, removed with that sentence and adding nothing. A short piece that
+       would reach a sentence no long piece named still refuses — we cannot place it without over-matching. */
+    for (const f of frags) {
+      if (f.length >= MIN_QUOTE) continue;
+      let covered = false;
+      for (let i = folded.text.indexOf(f); i !== -1 && !covered; i = folded.text.indexOf(f, i + 1)) {
+        const from = folded.at[i]!, to = folded.at[i + f.length - 1]! + 1;
+        if (!onWordEdges(body, from, to)) continue;
+        if ([...claimDoomed].some((s) => s.start <= from && to <= s.end)) covered = true;
+      }
+      if (!covered) {
+        return no(`quote of claim ${id} has a piece too short to locate ("${f}"): "${claim!.sourceQuote.slice(0, 80)}"`);
+      }
     }
     if (e.refuted.includes(id)) refutedFragments.push(...frags);
     if (!quotes.includes(claim!.sourceQuote)) quotes.push(claim!.sourceQuote);
