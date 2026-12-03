@@ -91,6 +91,15 @@ export interface HealthCounters {
    */
   removalSubreddits30d: number;
   absentSignedOut30d: number;
+  /**
+   * Signed-out readings in the last 30 days: how many times a reply was LOOKED AT by a
+   * signed-out browser at all (visible OR absent). This is the probe's PULSE. Zero of these
+   * while posts exist is the blind-probe condition assess() raises: the shadowban probe
+   * cannot measure anything it never ran, and an absence of rows is not a visible failure.
+   */
+  signedOutReadings30d: number;
+  /** publish.ok + publish.unattended in the last 30 days - whether this account has posted at all. */
+  publishes30d: number;
   suspensionNotices: number;
   accountAgeDays: number | null;
   karma: number | null;
@@ -327,6 +336,17 @@ export async function counters(
     (x) => x.kind === 'reply-marked-removed' || x.kind === 'reply-absent-signed-in'
   );
   const absentOut = o.filter((x) => x.kind === 'reply-absent-signed-out');
+  /* The probe PULSE: any signed-out look at a reply, visible or absent. Counted by kind, not by
+     vector - a signed-out reading is recorded under these two kinds regardless of how observe.ts
+     labelled the vector. Zero of these alongside posts is what the blind alarm in assess() reads. */
+  const signedOutReadings = o.filter(
+    (x) => x.kind === 'reply-visible-signed-out' || x.kind === 'reply-absent-signed-out'
+  );
+  /* "Has this account posted" - publish.ok plus the unattended-publish row, the same rows the rest
+     of the health code treats as a landed reply (reply.ts:330 writes publish.unattended). */
+  const recentPublishes = h.filter(
+    (e) => (e.kind === 'publish.ok' || e.kind === 'publish.unattended') && within(e.ts, 30 * DAY_MS)
+  );
   /* A removed comment is observed again at each checkpoint (24h, then 7d) and may be both marked
      removed and absent signed-in. The stop counts comments, not looks: one permalink is one
      removal. A row with no permalink cannot be matched to another, so it still counts alone. */
@@ -357,6 +377,8 @@ export async function counters(
     removalsObserved30d: distinctComments(removals.filter((x) => within(x.ts, 30 * DAY_MS))),
     removalSubreddits30d: distinctSubreddits(removals.filter((x) => within(x.ts, 30 * DAY_MS))),
     absentSignedOut30d: absentOut.filter((x) => within(x.ts, 30 * DAY_MS)).length,
+    signedOutReadings30d: signedOutReadings.filter((x) => within(x.ts, 30 * DAY_MS)).length,
+    publishes30d: recentPublishes.length,
     suspensionNotices: o.filter((x) => x.kind === 'account-suspended-notice').length,
     accountAgeDays: Number.isFinite(createdMs)
       ? Math.floor((now.getTime() - createdMs) / DAY_MS)
@@ -444,6 +466,20 @@ export function assess(c: HealthCounters, now: Date = new Date()): HealthVerdict
     caution.push(
       `${c.absentSignedOut30d} reply/replies were not visible to a signed-out browser in the last 30 days ` +
       `(observation only — this does not establish why)`
+    );
+  }
+  /**
+   * BLIND PROBE ALARM. The signed-out shadowban probe can rot silently: when it stops recording
+   * readings there is simply an ABSENCE of rows, not a visible failure - which is exactly how it
+   * went unnoticed for weeks. So: posts exist but ZERO signed-out readings in the same 30d window
+   * means the instrument is blind, and we say so. A CAUTION, never a Stop: a blind instrument must
+   * not block posting (that would let a broken probe halt the fleet). An account with no posts in
+   * 30d is NOT flagged - there is nothing to measure yet.
+   */
+  if (c.publishes30d >= 1 && c.signedOutReadings30d === 0) {
+    caution.push(
+      `SIGNED-OUT PROBE BLIND: ${c.publishes30d} post(s) in 30d but 0 signed-out readings - ` +
+      `shadowban cannot be measured; check the REDBOT_ANON_CDP sidecar / signed-out context.`
     );
   }
   if (effectiveMaxRepliesPerDay(now) > 1 && c.repliesToday === effectiveMaxRepliesPerDay(now) - 1) {
