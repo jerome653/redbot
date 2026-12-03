@@ -30,7 +30,7 @@ import {
 import type { SearchWindow } from '../reddit/scrape.js';
 import { sel } from '../reddit/selectors.js';
 import { config, DATA, ensureData } from '../config.js';
-import { saveThreads } from '../store.js';
+import { saveThreads, collectedRedditFreshness } from '../store.js';
 import { record, say } from '../log.js';
 import { THROTTLED } from '../exit-codes.js';
 import { looksThrottled } from '../throttle.js';
@@ -39,6 +39,8 @@ import { isQuestionShaped } from '../select.js';
 import { assessCompetence } from '../competence.js';
 import type { Thread } from '../types.js';
 import { NOTHING_TO_DO } from '../exit-codes.js';
+import { redditPostId } from '../reddit/permalink.js';
+import { refreshMinutes } from './read.js';
 
 export const candidatesPath = join(DATA, 'search-candidates.json');
 
@@ -202,6 +204,26 @@ function parsePicks(spec: string, candidates: Candidate[]): { picked: Candidate[
   return picked.length ? { picked } : { picked: [], error: 'no candidates were named' };
 }
 
+/**
+ * The same pre-open skip #120 gave `read` (src/commands/read.ts), applied to the commit path:
+ * a picked candidate whose `/comments/<id>/` post is already in the corpus AND still fresh is
+ * dropped BEFORE its page is opened. Keyed on redditPostId (src/reddit/permalink.ts) against the
+ * collectedRedditFreshness map — the one key that survives the open, since the listing href and
+ * the stored permalink hash differently. A candidate older than the refresh window is kept so its
+ * comment and score growth is not frozen; one with no `/comments/<id>/` id is kept, failing safe
+ * toward collecting. The preview and its scoring are untouched — this only prunes what commit opens.
+ */
+export function pruneCollectedFresh<T extends { url: string }>(
+  picked: T[], freshness: Map<string, number>, refreshMs: number, now = Date.now()
+): T[] {
+  return picked.filter((c) => {
+    const id = redditPostId(c.url);
+    if (!id) return true;
+    const seen = freshness.get(id);
+    return seen === undefined || now - seen >= refreshMs;
+  });
+}
+
 async function commit(spec: string): Promise<number> {
   if (!existsSync(candidatesPath)) {
     say.fail('No preview on record. Run `redbot search "<query>"` first — it shows what is there without collecting it.');
@@ -237,8 +259,19 @@ async function commit(spec: string): Promise<number> {
   const s = await attach();
   const threads: Thread[] = [];
   try {
+    /* Pre-open skip (same rule as src/commands/read.ts, added for the search path): drop picked
+       candidates whose thread is already collected and still fresh BEFORE opening their pages, so a
+       search no longer re-opens threads the corpus already holds. The window is shared with read via
+       refreshMinutes (config.limits.threadRefreshMinutes / REDBOT_REREAD_AFTER_MINUTES). */
+    const freshness = await collectedRedditFreshness();
+    const refreshMs = Math.max(0, refreshMinutes()) * 60_000;
+    const toOpen = pruneCollectedFresh(picked, freshness, refreshMs);
+    const skippedFresh = picked.length - toOpen.length;
+    if (skippedFresh > 0) {
+      say.step(`  ${skippedFresh} already collected and fresh — opening ${toOpen.length} of ${picked.length}.`);
+    }
     let skipped = 0;
-    for (const [i, c] of picked.entries()) {
+    for (const [i, c] of toOpen.entries()) {
       /**
        * Same envelope as src/reddit/collect-run.ts. This loop opens one Reddit page per candidate
        * and had no pacing at all — the gap bb171d6 named and deliberately left out of scope
@@ -256,14 +289,14 @@ async function commit(spec: string): Promise<number> {
         const t = await collectThread(s.page, c.url, 'search', file.query);
         if (t) {
           threads.push(t);
-          say.step(`  [${i + 1}/${picked.length}] ${t.title.slice(0, 70)}`);
+          say.step(`  [${i + 1}/${toOpen.length}] ${t.title.slice(0, 70)}`);
         } else {
           skipped++;
-          say.step(`  [${i + 1}/${picked.length}] skipped — no title found`);
+          say.step(`  [${i + 1}/${toOpen.length}] skipped — no title found`);
         }
       } catch (e) {
         skipped++;
-        say.step(`  [${i + 1}/${picked.length}] skipped — ${e instanceof Error ? e.message.slice(0, 60) : String(e)}`);
+        say.step(`  [${i + 1}/${toOpen.length}] skipped — ${e instanceof Error ? e.message.slice(0, 60) : String(e)}`);
       }
     }
     if (skipped) say.warn(`${skipped} thread(s) skipped and not counted.`);
@@ -319,4 +352,4 @@ export async function search(
   return preview(query, limit ?? config.limits.maxThreadsPerRead, window);
 }
 
-export { parsePicks as _parsePicks, annotate as _annotate };
+export { parsePicks as _parsePicks, annotate as _annotate, pruneCollectedFresh as _pruneCollectedFresh };
