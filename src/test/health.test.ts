@@ -209,6 +209,44 @@ test('a reply invisible to a signed-out browser is reported as an observation, n
   assert.ok(/does not establish/.test(reason!), 'the reason must not claim a cause');
 });
 
+/* ---- blind signed-out probe alarm ---- */
+
+/* A publish far enough in the past that neither the 45-min spacing cooldown nor the daily ceiling
+   fires (NOW is a Thursday, so the weekday cap applies and one 10-day-old post is well clear). */
+const POSTED_10D_AGO = h('publish.ok', 60 * 24 * 10);
+
+test('posts but zero signed-out readings -> BLIND probe Caution, publishing still allowed', async () => {
+  const v = await state([POSTED_10D_AGO], SETTLED);
+  assert.equal(v.state, 'Caution', 'a blind instrument is a caution, not a stop');
+  assert.equal(v.mayPublish, true, 'a blind probe must NOT stop posting');
+  assert.ok(v.counters.publishes30d >= 1, 'the post is counted in 30d');
+  assert.equal(v.counters.signedOutReadings30d, 0, 'no signed-out reading was recorded');
+  assert.ok(v.reasons.some((r) => /SIGNED-OUT PROBE BLIND/.test(r)), 'the blind reason must be surfaced');
+});
+
+test('posts WITH at least one signed-out reading -> not flagged blind', async () => {
+  const v = await state([POSTED_10D_AGO], [...SETTLED, o('reply-visible-signed-out', 120)]);
+  assert.equal(v.counters.signedOutReadings30d, 1, 'the signed-out reading is counted');
+  assert.ok(!v.reasons.some((r) => /PROBE BLIND/.test(r)), 'a probe that is reading is not blind');
+  assert.equal(v.state, 'Healthy');
+});
+
+test('zero posts -> never flagged blind, even with zero signed-out readings', async () => {
+  const v = await state([], SETTLED);
+  assert.equal(v.counters.publishes30d, 0, 'nothing posted');
+  assert.equal(v.counters.signedOutReadings30d, 0, 'nothing read');
+  assert.ok(!v.reasons.some((r) => /PROBE BLIND/.test(r)), 'nothing to measure is not blindness');
+  assert.equal(v.state, 'Healthy');
+});
+
+test('blind AND an existing Stop -> stays Stop, mayPublish false, blind reason does not flip it', async () => {
+  const v = await state([POSTED_10D_AGO], [...SETTLED, o('account-suspended-notice', 30)]);
+  assert.equal(v.state, 'Stop', 'the Stop trigger wins precedence');
+  assert.equal(v.mayPublish, false, 'the blind Caution must not re-open publishing under a Stop');
+  assert.ok(v.reasons.some((r) => /SIGNED-OUT PROBE BLIND/.test(r)), 'the blind reason still travels with a Stop');
+  assert.ok(v.reasons.some((r) => /ban evasion/.test(r)), 'alongside the suspension Stop reason');
+});
+
 test('counters roll up reads, sessions and dwell from the activity log', async () => {
   const c = await counters(ACC, NOW, {
     history: [
