@@ -455,3 +455,38 @@ test('no regression: a TOP-LEVEL draft in the same state still meets duplicate, 
   for (const g of ['duplicate', 'stale-thread', 'triage', 'not-a-question']) assert.ok(hit.includes(g), g);
   assert.equal(evaluateGates(rb({ draft: draft({ id: 'd_2' }) })).skipped, undefined);
 });
+
+/**
+ * Issue #45 — the graduate-in-between hole.
+ *
+ * `redbot warmup` only DRAFTS while the account is warming, and section 6b only ran the
+ * publish-time `warming:target` check while `warmingStage` still said warming. A warmup draft
+ * (id `w_...`) written just before the account graduates and published just after would skip
+ * the target check entirely. The fix re-checks `isWarmingTarget` for any warmup draft at publish
+ * time, regardless of stage, without touching the in-stage case or any other gate.
+ */
+test("warmup draft published AFTER graduation is still refused warming:target on a non-target thread", () => {
+  const graduated = healthy; // karma 500, age 400 days -> warmingStage says NOT warming
+  const busy = thread({ ageMinutes: 5 * 24 * 60, commentCount: 40 }); // 120h old, 40 answers -> not a warming target
+  const warmupDraft = draft({ id: "w_abc123_1700000000000" });
+
+  const refused = gatesHit({ draft: warmupDraft, health: graduated, thread: busy });
+  assert.ok(
+    refused.includes("warming:target"),
+    "a graduated warmup draft on a buried, crowded thread must still be refused warming:target: " + JSON.stringify(refused)
+  );
+
+  // A warmup draft on a genuine target thread (base thread: 2h old, 2 answers) still passes.
+  const onTarget = gatesHit({ draft: draft({ id: "w_def456_1700000000000" }), health: graduated, thread: thread() });
+  assert.ok(
+    !onTarget.includes("warming:target"),
+    "a graduated warmup draft on an early, quiet thread must NOT be refused warming:target: " + JSON.stringify(onTarget)
+  );
+
+  // A NON-warmup draft on the same graduated account is NOT subject to warming:target (unchanged).
+  const normal = gatesHit({ draft: draft({ id: "d_99" }), health: graduated, thread: busy });
+  assert.ok(
+    !normal.includes("warming:target"),
+    "a normal (non-warmup) draft on a graduated account must not be judged by warming:target: " + JSON.stringify(normal)
+  );
+});
