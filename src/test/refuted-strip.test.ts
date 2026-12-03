@@ -498,3 +498,30 @@ describe('hasStrippableClaim gate', () => {
     assert.equal(hasStrippableClaim(fatalOne, { REDBOT_STRIP_SOFT: '0' }), true);
   });
 });
+
+describe("splitting: abbreviations the issue #30 names (Prof., single initials, inline enumerators)", () => {
+  const texts = (body: string) => sentenceSpans(body).map((s) => body.slice(s.start, s.end));
+  const FRAGMENT = /^(?:\d+\.|Prof\.|Dr\.|J\.|[A-Z]\.)$/;
+
+  test("a Prof. title, a single-letter initial and inline 1./2. enumerators do not end a sentence", () => {
+    const body = "Prof. Lee and Dr. Smith met at 9 a.m. in the U.S. office. The plan is: 1. Raise the packet. " +
+      "2. Restart the node. Ask J. Park to confirm.";
+    assert.deepEqual(texts(body), [
+      "Prof. Lee and Dr. Smith met at 9 a.m. in the U.S. office.",
+      "The plan is: 1. Raise the packet.",
+      "2. Restart the node.",
+      "Ask J. Park to confirm."
+    ]);
+    // no bare-number / bare-title fragment is produced (the floor-inflation the issue names)
+    for (const s of texts(body)) assert.ok(!FRAGMENT.test(s), `dangling fragment produced: ${JSON.stringify(s)}`);
+  });
+
+  test("an inline enumerator does not inflate the sentence count (the 2-sentence floor)", () => {
+    const body = "The fix is: 1. Raise the packet. 2. Restart the node.";
+    assert.equal(sentenceSpans(body).length, 2);
+  });
+
+  test("a number that merely ends a sentence still splits (not mistaken for an enumerator)", () => {
+    assert.deepEqual(texts("I counted to 10. Then I left."), ["I counted to 10.", "Then I left."]);
+  });
+});
