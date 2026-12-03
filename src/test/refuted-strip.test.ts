@@ -217,6 +217,20 @@ describe('deleting what was refuted', () => {
     if (!p.ok) assert.match(p.why, /claim c1 has a piece too short to locate \("the row"\)/);
   });
 
+  test('a short ellipsis piece inside a sentence a long piece already removes is stripped, not refused', () => {
+    /* Issue #30 item 1, the other half: when the short piece ("always", under 8 chars) lies inside the
+       very sentence a long sibling piece dooms, it is redundant - removed with that sentence and adding
+       no new deletion - so the strip must SUCCEED and take the refuted text out, not refuse on the piece. */
+    const body = "Your import is failing on the packet size. MySQL truncates an oversized row, always, without " +
+      "warning. Raise max_allowed_packet in my.cnf and restart the service. Then rerun the import from the shell.";
+    const p = planStrip({ body, certs: [cert({ reasons: [fatal("c1")], claims: [claim("c1", "truncates an oversized row... always")] })] });
+    assert.equal(p.ok, true, p.ok ? "" : p.why);
+    if (!p.ok) return;
+    assert.equal(p.body, "Your import is failing on the packet size. Raise max_allowed_packet in my.cnf and " +
+      "restart the service. Then rerun the import from the shell.");
+    assert.equal(p.removed, 1);
+  });
+
   test('a piece holding only punctuation or space is dropped, not refused', () => {
     const p = planStrip({ body: BODY, certs: [cert({ reasons: [fatal('c2')], claims: [claim('c2', '…truncates an oversized row... — ...')] })] });
     assert.equal(p.ok, true, p.ok ? '' : p.why);
