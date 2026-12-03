@@ -299,6 +299,28 @@ function resolveProfileDir(): string {
   return join(DATA, a?.profileDir ?? 'chrome-profile');
 }
 
+/**
+ * The CDP endpoint of a SEPARATE, clean-profile headed Chrome used only for the signed-out
+ * visibility check — or null when none is configured.
+ *
+ * WHY A SECOND ENDPOINT. `config.browser` names the account's own signed-in Chrome. The
+ * signed-out probe in observe used to open a `browser.newContext()` inside THAT same Chrome,
+ * which on a CDP-attached daily driver inherits the login (or throws) on ~99% of runs — so the
+ * one check that can detect a shadowban ran blind (2 readings in 7 days against 296 observe
+ * runs). The honest reading needs a browser with no session at all: a throwaway clean-profile
+ * Chrome the operator launches on its own debug port, named here by REDBOT_ANON_CDP.
+ *
+ * NOT CONFIGURED IS NOT AN ERROR. When REDBOT_ANON_CDP is unset this returns null and observe
+ * keeps its existing in-browser-context behaviour unchanged — the upgrade is purely additive. A
+ * value that IS set is held to the same loopback rule as REDBOT_CDP (assertLoopbackCdp), since
+ * the product console can set environment too and a non-local debugger is the H5 risk again.
+ */
+function resolveAnonEndpoint(): string | null {
+  const raw = process.env.REDBOT_ANON_CDP;
+  if (!raw) return null;
+  return assertLoopbackCdp(raw);
+}
+
 export const config = {
   redditBase: 'https://www.reddit.com',
 
@@ -535,6 +557,18 @@ export const config = {
     return {
       get cdpEndpoint() { return resolveEndpoint(); },
       get profileDir() { return resolveProfileDir(); }
+    };
+  },
+
+  /**
+   * The separate clean-profile Chrome for the signed-out visibility check. Mirrors the `browser`
+   * getter's per-access resolution; `cdpEndpoint` is null when REDBOT_ANON_CDP is unset, which
+   * observe reads as "no clean-profile vector configured" and falls back from without error. See
+   * resolveAnonEndpoint above.
+   */
+  get anonBrowser(): { cdpEndpoint: string | null } {
+    return {
+      get cdpEndpoint() { return resolveAnonEndpoint(); }
     };
   },
 
