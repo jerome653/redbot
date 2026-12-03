@@ -133,10 +133,13 @@ const MARK_ONLY = /^[ \t]*(?:[-*+>]|\d+[.)])[ \t]*$/;
 const NO_SPLIT = /`[^`\n]*`/g;
 const BOUNDARY = /[.!?]+["'”’)\]]*(?=\s)/g;
 const ABBREV = /^(?:e\.g|i\.e|etc|vs|cf|approx|incl)\.$/i;
-/** Titles as written, capital first, so "40 ms." still ends; dotted initialisms (U.S., a.m.) in any case. */
-const TITLE = /^(?:Dr|Mrs?|Ms|St|Jr|Sr|(?:\p{L}\.)+\p{L})\.$/u;
+/** Titles (Dr./Prof./Mr./Mrs./Ms./St./Jr./Sr.) and dotted initialisms, single-letter (J.) or multi (U.S., a.m.), any case; so "40 ms." still ends. */
+const TITLE = /^(?:Dr|Mrs?|Ms|Prof|St|Jr|Sr|\p{L}(?:\.\p{L})*)\.$/u;
 /** Only before a number: "No. 5" is an abbreviation, "No. You need…" is a one-word sentence. */
 const NUMBERED = /^(?:No|Fig|[Vv]ol)\.$/;
+/** An INLINE enumerator ("1.", "2." mid-line, opening a listed item after a colon or a prior boundary):
+ *  not a sentence end. A list marker at line start is already stripped by LIST_MARK; this is the mid-line case. */
+const ENUM = /^\d+\.$/;
 
 /**
  * A boundary that does not end the sentence: an abbreviation, or a next word starting in lowercase.
@@ -149,7 +152,9 @@ function continues(line: string, start: number, end: number): boolean {
   let n = end;
   while (n < line.length && /\s/.test(line[n]!)) n++;
   const word = line.slice(w, end), next = line.slice(n, n + 2);
-  return ABBREV.test(word) || TITLE.test(word) || /^\p{Ll}/u.test(next) || (NUMBERED.test(word) && /^\d/.test(next));
+  const before = line.slice(start, w).trim();
+  const enumOpener = ENUM.test(word) && (before === '' || before.endsWith(':'));
+  return enumOpener || ABBREV.test(word) || TITLE.test(word) || /^\p{Ll}/u.test(next) || (NUMBERED.test(word) && /^\d/.test(next));
 }
 
 /** Every sentence in the body, in order. A fenced code block is one unit; a list marker is not prose. */
