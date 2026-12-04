@@ -8,7 +8,7 @@ import { mkdtempSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  articleUrls, buildPost, pickNext, postedToday, inHours, holdReason, sendOutcome, takeLock
+  articleUrls, buildPost, pickNext, postedToday, inHours, holdReason, sendOutcome, takeLock, ceilingSkip
 } from './sgen-post.mjs';
 import { postJobLintRefusal } from '../../dist/runners.js';
 import { config } from '../../dist/config.js';
@@ -129,4 +129,14 @@ test('inHours: the Manila posting window', () => {
   assert.equal(inHours('21-24', new Date('2026-12-02T13:30:00Z')), true);   // 21:30 Manila
   assert.equal(inHours('21-24', new Date('2026-12-02T12:59:00Z')), false);  // 20:59 Manila
   assert.equal(inHours('21-24', new Date('2026-12-02T15:59:00Z')), true);   // 23:59 Manila
+});
+
+test('ceilingSkip: a NULL ceiling is a graduated account riding the global cap, not a parked one', () => {
+  // src/db/ceilings.ts graduates a mature stage pin 3 -> NULL, and src/window.ts dailyCeilingFor
+  // reads NULL as "no per-account number, use the global cap". The SGEN post must agree.
+  assert.equal(ceilingSkip({ c: null }), null);
+  assert.equal(ceilingSkip({ c: 10 }), null);
+  assert.equal(ceilingSkip({ c: 1 }), null);
+  assert.match(ceilingSkip({ c: 0 }), /ceiling 0/);
+  assert.match(ceilingSkip(undefined), /unknown/);
 });

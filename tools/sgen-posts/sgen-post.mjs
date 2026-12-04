@@ -150,6 +150,20 @@ export function sendOutcome(answer) {
   return { status: answer.ok && answer.code === 0 && permalink ? 'posted' : 'failed', permalink };
 }
 
+/**
+ * Why an account's daily_ceiling row stops the SGEN post, or null when it may post.
+ *
+ * NULL is NOT "unknown": src/db/ceilings.ts graduates a mature stage pin 3 -> NULL so the account
+ * rides the global cap, and src/window.ts dailyCeilingFor reads a non-integer ceiling as that cap.
+ * Treating NULL as 0 here skipped every graduated SGEN account (ethanwebspace14, karma 17, from
+ * 3 Dec). Only an explicit 0 (or below) parks an account; a missing row is unknown.
+ */
+export function ceilingSkip(row) {
+  if (!row) return 'account unknown';
+  if (row.c === null || row.c === undefined) return null;
+  return row.c > 0 ? null : 'ceiling 0';
+}
+
 /** An exclusive lock file; a lock older than `staleMs` is taken over. Returns a release fn or null. */
 export function takeLock(path, staleMs = 45 * 60_000, now = Date.now()) {
   try {
@@ -221,8 +235,8 @@ async function run({ dry, wanted, base }) {
 
   let account = null;
   for (const h of wanted) {
-    const row = ceiling.get(h);
-    if (!row || !(row.c > 0)) { log(`${h}: ceiling 0 or unknown, skipped`); continue; }
+    const skip = ceilingSkip(ceiling.get(h));
+    if (skip) { log(`${h}: ${skip}, skipped`); continue; }
     if (postedToday(ledger, h)) { log(`${h}: already posted or attempted today`); continue; }
     const hold = holdReason(await health(h), removalBrake);
     if (hold) { log(`${h}: held by health: ${hold}`); continue; }
